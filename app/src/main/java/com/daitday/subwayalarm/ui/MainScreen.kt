@@ -551,6 +551,13 @@ private fun ScheduleLine(t: TrackingSnapshot) {
         if (s >= 0) " · 약속까지 여유 ${s / 60}분" else " · 약속에 ${(-s + 59) / 60}분 늦을 수 있어요"
     } ?: ""
     Text(text + slack, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (t.slackSec != null && t.slackSec < 0) Color(0xFFFF8A80) else color)
+    val eta = t.etaWallMs
+    val plan = t.plannedArrivalMs
+    if (eta != null && plan != null) {
+        fun hm(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%02d:%02d".format(it.hour, it.minute) }
+        val left = ((eta - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0)
+        Text("도착 예정 ${hm(eta)} · 계획 ${hm(plan)} (고정) · 남은 시간 ${left}분", fontSize = 13.sp, color = AppColors.TextSecondary)
+    }
 }
 
 @Composable

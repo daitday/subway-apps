@@ -144,6 +144,14 @@ class Prefs(context: Context) {
 
     /** 기상 알람 켜짐 (출발 알림이 켜져 있을 때 함께 동작) */
     /** 기상벨: "builtin:…" 또는 content:// URI */
+    /**
+     * 오늘 이동의 '고정 계획' (추적을 처음 시작할 때 정하고, 경로를 고치거나 추적을 다시 시작해도 바꾸지 않음).
+     * [0] 처음 추적 시작(벽시계 ms), [1] 계획 도착 시각, [2] 계획 탑승 시각, [3] 약속 시각(없으면 0), [4] 도착 완료(1)
+     */
+    var tripBaseline: LongArray?
+        get() = sp.getString("tripBaseline", null)?.split(",")?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 5 }?.toLongArray()
+        set(v) = sp.edit().putString("tripBaseline", v?.joinToString(",")).apply()
+
     /** 개발자 모드 (버전을 7번 누르면 켜짐) */
     var devMode: Boolean
         get() = sp.getBoolean("devMode", false)

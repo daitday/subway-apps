@@ -26,6 +26,8 @@ data class TrackingSnapshot(
     val slackSec: Int? = null,
     /** 예상 도착 시각(벽시계 ms) */
     val etaWallMs: Long? = null,
+    /** 고정된 계획 도착 시각(벽시계 ms) */
+    val plannedArrivalMs: Long? = null,
 )
 
 /** 서비스와 화면이 함께 보는 추적 상태 */
