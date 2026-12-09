@@ -1,0 +1,357 @@
+package com.daitday.subwayalarm.ui
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.media.AudioManager
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.daitday.subwayalarm.data.AlarmItem
+import com.daitday.subwayalarm.data.BoardLog
+import com.daitday.subwayalarm.data.TimeItem
+import com.daitday.subwayalarm.tracking.AlarmHealth
+import com.daitday.subwayalarm.tracking.AlarmPlayer
+import com.daitday.subwayalarm.tracking.DepartureAlarm
+import com.daitday.subwayalarm.tracking.Notifications
+import com.daitday.subwayalarm.tracking.TrackingService
+import com.daitday.subwayalarm.tracking.TrackingState
+import com.daitday.subwayalarm.tracking.TripAlerts
+import com.daitday.subwayalarm.tracking.WakeSound
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+/**
+ * 🛠 개발자 모드: 실제와 같은 경로(같은 함수·같은 서비스)로 알람·도착 알림을 울려 보는 기능 테스트,
+ * 알람이 울리기 위한 조건, 센서, 학습 기록을 한 화면에서 확인합니다.
+ * 라이선스 화면의 버전을 7번 누르면 켜지고, 메뉴에 나타나요.
+ */
+@Composable
+fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tracking by TrackingState.state.collectAsStateWithLifecycle()
+    var log by remember { mutableStateOf(listOf<String>()) }
+    var refresh by remember { mutableIntStateOf(0) }
+    fun note(t: String) {
+        val now = java.time.LocalTime.now()
+        log = (listOf("%02d:%02d:%02d  %s".format(now.hour, now.minute, now.second, t)) + log).take(30)
+    }
+
+    // 지금 경로의 마지막 3곳 (도착 알람 테스트에 씀)
+    val route = vm.built.route
+    val stops = route?.stops?.map { it.station.name }.orEmpty()
+    val simNames = if (stops.size >= 3) stops.takeLast(3) else listOf("가산디지털단지", "남구로", "대림")
+    val simUnit = if (route?.stops?.lastOrNull()?.station?.isBus == true) "정류장" else "역"
+    val hasLocation = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    var wakeKey by remember { mutableStateOf(vm.alarms.firstOrNull()?.sound ?: vm.wakeSoundKey) }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+            Text("🛠 개발자 모드", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+            // ---------- 현재 울림 ----------
+            if (tracking.alarmRinging) item {
+                Button(
+                    onClick = { AlarmPlayer.stop(context); note("알람 멈춤") },
+                    modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD14343), contentColor = Color.White),
+                ) { Text("🔕 지금 울리는 알람 멈추기", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+            }
+
+            // ---------- 1. 소리 환경 ----------
+            item {
+                DevCard("🔊 소리가 날 수 있는 상태인지") {
+                    val am = context.getSystemService(AudioManager::class.java)
+                    val alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                    val alarmMax = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    val notiVol = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION)
+                    val notiMax = am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION)
+                    val ringer = when (am.ringerMode) {
+                        AudioManager.RINGER_MODE_SILENT -> "무음"
+                        AudioManager.RINGER_MODE_VIBRATE -> "진동"
+                        else -> "소리"
+                    }
+                    refresh
+                    StatusLine("알람 볼륨 $alarmVol/$alarmMax", alarmVol > 0, "0이면 기상·출발·도착 알람 소리가 안 나요")
+                    StatusLine("알림 볼륨 $notiVol/$notiMax (벨소리 모드: $ringer)", notiVol > 0 && am.ringerMode == AudioManager.RINGER_MODE_NORMAL,
+                        "2정거장 전·1정거장 전 같은 짧은 알림 소리. 무음·진동 모드면 진동만 와요")
+                    StatusLine("앱 설정 '소리 켜짐'", vm.soundEnabled, "꺼져 있으면 하차·도착 알림이 진동만 와요 (기상 알람은 항상 소리)")
+                    AlarmHealth.checks(context).forEach { StatusLine(it.title, it.ok, it.detail) }
+                    AlarmHealth.vendorHint()?.let { Text("💡 $it", fontSize = 12.sp, color = AppColors.TextSecondary) }
+                    TextButton(onClick = { refresh++ }) { Text("다시 확인") }
+                }
+            }
+
+            // ---------- 2. 알람 소리 테스트 ----------
+            item {
+                DevCard("⏰ 기상·출발 알람 테스트") {
+                    Text("실제 알람과 같은 방식(알람 시계 예약 → 울림 서비스 → 잠금 화면 전체 화면)으로 울려요. 화면을 끄고 기다려 보세요.",
+                        fontSize = 13.sp, color = AppColors.TextSecondary)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val opts = WakeSound.builtins.map { it.key to it.name } +
+                            vm.alarms.map { it.sound to (it.soundName.ifBlank { "내 알람 소리" }) }
+                                .filter { (k, _) -> WakeSound.builtins.none { it.key == k } }.distinctBy { it.first }
+                        items(opts) { (k, name) -> FilterChip(selected = wakeKey == k, onClick = { wakeKey = k }, label = { Text(name) }) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("기상 3초 뒤", Modifier.weight(1f)) { DepartureAlarm.scheduleTest(context, 3, wakeKey); note("기상 알람 3초 뒤 예약") }
+                        DevButton("기상 30초 뒤", Modifier.weight(1f)) { DepartureAlarm.scheduleTest(context, 30, wakeKey); note("기상 알람 30초 뒤 예약 (화면 끄고 확인)") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("출발 알람 10초 뒤", Modifier.weight(1f)) {
+                            DepartureAlarm.scheduleTest(context, 10, wakeKey, DepartureAlarm.STAGE_LEAVE); note("'지금 나가세요' 알람 10초 뒤 예약")
+                        }
+                        DevButton("예약 취소", Modifier.weight(1f)) { DepartureAlarm.cancelTest(context); note("테스트 예약 취소") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("준비 단계 알림", Modifier.weight(1f)) {
+                            AlarmPlayer.short(context, vm.soundEnabled); note("짧은 알림(준비 단계·5분 전) 소리·진동")
+                        }
+                        DevButton("벨소리만 듣기", Modifier.weight(1f)) {
+                            AlarmPlayer.wake(context, wakeKey); note("벨소리 재생 (멈추기 버튼으로 끄기)")
+                        }
+                    }
+                }
+            }
+
+            // ---------- 3. 도착 알람 테스트 ----------
+            item {
+                DevCard("📍 하차·종착지 도착 알람 테스트") {
+                    Text(
+                        "지금 경로의 마지막 3곳으로 실제 추적과 같은 알림을 울려요: '${simNames[2]}까지 2정거장' → 5초 → '다음 ${simUnit}은 ${simNames[2]}' → 5초 → '${simNames[2]} 도착!' 알람(끌 때까지).",
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
+                    )
+                    if (tracking.active) Text("⚠ 지금 추적 중이라 시뮬레이션은 쉬어요. 추적을 멈춘 뒤 해 주세요.", fontSize = 13.sp, color = Color(0xFFFFB74D))
+                    if (!hasLocation) Text("위치 권한이 없어서 앱 안에서만 시험해요(화면이 켜져 있어야 해요). 위치 권한을 주면 실제 추적처럼 백그라운드 서비스에서 울려요.",
+                        fontSize = 12.sp, color = AppColors.TextSecondary)
+                    fun simulate(delaySec: Int) {
+                        if (hasLocation) {
+                            runCatching { TrackingService.simulate(context, simNames, simUnit, delaySec) }
+                                .onSuccess { note("도착 시뮬레이션: ${delaySec}초 뒤 시작 (추적 서비스)") }
+                                .onFailure { note("서비스 시작 실패: ${it.message}") }
+                        } else scope.launch {
+                            note("도착 시뮬레이션: ${delaySec}초 뒤 시작 (앱 안)")
+                            delay(delaySec * 1000L)
+                            TripAlerts.twoBefore(context, simNames[2], simNames[0], "", vm.soundEnabled); note("2정거장 전 알림")
+                            delay(5_000)
+                            TripAlerts.oneBefore(context, simNames[2], simUnit, simNames[1], "", vm.soundEnabled); note("1정거장 전 알림")
+                            delay(5_000)
+                            TripAlerts.arrived(context, simNames[2], vm.soundEnabled); note("도착 알람")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("지금 시작", Modifier.weight(1f), enabled = !tracking.active) { simulate(0) }
+                        DevButton("30초 뒤 (화면 끄고)", Modifier.weight(1f), enabled = !tracking.active) { simulate(30) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("도착 알람만", Modifier.weight(1f)) { TripAlerts.arrived(context, simNames[2], vm.soundEnabled); note("도착 알람 바로") }
+                        DevButton("GPS 약할 때 도착", Modifier.weight(1f)) { TripAlerts.estimatedArrival(context, simNames[2], vm.soundEnabled); note("시간으로 추정한 도착 알림") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("환승 하차 알림", Modifier.weight(1f)) {
+                            TripAlerts.alightTransfer(context, "${simNames[1]}역에서 내리세요", "${simNames[1]} 정류장에서 ○○번 버스로 갈아타세요", vm.soundEnabled)
+                            note("환승 하차 알림")
+                        }
+                        DevButton("계획 대비 알림", Modifier.weight(1f)) {
+                            Notifications.schedule(context, "⏱ 계획보다 3분 늦어요", "${simNames[2]} 08:57 도착 예상 · 약속까지 여유 2분")
+                            note("계획 대비 차이 알림")
+                        }
+                    }
+                }
+            }
+
+            // ---------- 4. 예약 상태 ----------
+            item {
+                DevCard("📅 예약된 알람") {
+                    refresh
+                    val next = DepartureAlarm.nextSystemAlarm(context)
+                    Text("시스템 알람 시계: " + (next?.let { fmt(it) } ?: "예약 없음"), fontSize = 14.sp)
+                    if (vm.alarms.isEmpty()) Text("알람이 없어요", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    vm.alarms.forEach { raw ->
+                        val a = AlarmItem.withLearning(context, raw)
+                        val ring = DepartureAlarm.nextFirstRing(a)
+                        Text(
+                            "${if (a.enabled) "🟢" else "⚪"} ${a.name.ifBlank { a.summary.take(18) }} · ${a.repeatText()}\n" +
+                                "   기상 ${AlarmItem.hhmm(a.wakeMinute)} · 나가기 ${AlarmItem.hhmm(a.leaveMinute)} · 탑승 ${AlarmItem.hhmm(a.boardMinute)}" +
+                                (if (a.boardKey.isNotEmpty()) " (${if (a.usesLearned(a.primaryWeekend)) "학습" else "기준표"})" else "") +
+                                "\n   다음 울림: " + (ring?.let { it.toString().replace('T', ' ').take(16) } ?: "-"),
+                            fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    DevButton("모든 알람 다시 예약", Modifier.fillMaxWidth()) { vm.onBoardLogChanged(); refresh++; note("알람 다시 예약") }
+                }
+            }
+
+            // ---------- 5. 추적·센서 ----------
+            item {
+                DevCard("📡 추적·센서") {
+                    val sm = context.getSystemService(SensorManager::class.java)
+                    StatusLine("위치 권한", hasLocation, "추적·도착 알람에 필요")
+                    StatusLine(
+                        "움직임 인식 권한",
+                        Build.VERSION.SDK_INT < 29 || ContextCompat.checkSelfPermission(context, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED,
+                        "걷기→차량 전환으로 탑승 감지",
+                    )
+                    StatusLine("가속도 센서", sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null, "지하철 정차 세기(시험)")
+                    StatusLine("기압 센서", sm.getDefaultSensor(Sensor.TYPE_PRESSURE) != null, "지하로 내려감(역 진입) 감지")
+                    Text(
+                        "추적: ${if (tracking.active) "켜짐" else "꺼짐"} · 위치 ${tracking.stationNames.getOrNull(tracking.currentIndex) ?: "-"}" +
+                            "${if (tracking.estimated) "(추정)" else ""} · 정확도 ${tracking.accuracy?.let { "${it.toInt()}m" } ?: "-"}\n" +
+                            "출발 감지 대기 ${tracking.awaitingFirstFix} · 속도비 ${tracking.paceRatio?.let { "%.2f".format(it) } ?: "-"} · 계획 대비 ${tracking.scheduleDeltaSec?.let { "${it / 60}분" } ?: "-"}",
+                        fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+
+            // ---------- 6. 버스 탑승 기록 ----------
+            item {
+                DevCard("🚌 버스 탑승 기록 (최근 3일 학습)") {
+                    refresh
+                    val firstBus = vm.built.items.firstOrNull { it.kind == TimeItem.Kind.RIDE }?.takeIf { it.isBus }
+                    val keys = BoardLog.keys(context)
+                    if (keys.isEmpty()) Text("아직 기록이 없어요. 첫 수단이 버스인 경로로 추적하면 쌓여요.", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    keys.forEach { key ->
+                        val samples = BoardLog.samples(context, key)
+                        Text((if (key == firstBus?.key) "▶ 지금 경로 · " else "") + key, fontSize = 12.sp, color = AppColors.Lavender)
+                        samples.takeLast(8).reversed().forEach { s ->
+                            Text(
+                                "   ${LocalDate.ofEpochDay(s.day)} ${AlarmItem.hhmm(s.minute)} · ${if (s.weekend) "주말" else "평일"} · ${if (s.inferred) "역산" else "감지"}",
+                                fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        TextButton(onClick = { BoardLog.clear(context, key); vm.onBoardLogChanged(); refresh++; note("기록 삭제: $key") }) {
+                            Text("이 기록 지우기", color = Color(0xFFFF8A80))
+                        }
+                    }
+                    if (firstBus != null) {
+                        Text("지금 경로의 첫 버스: ${firstBus.label}", fontSize = 13.sp)
+                        DevButton("지금 시각으로 탑승 기록 추가 (테스트)", Modifier.fillMaxWidth()) {
+                            BoardLog.record(context, firstBus.key, System.currentTimeMillis(), inferred = false)
+                            vm.onBoardLogChanged(); refresh++; note("테스트 탑승 기록 추가")
+                        }
+                    }
+                }
+            }
+
+            // ---------- 7. 아침 준비 기록 ----------
+            item {
+                DevCard("🤖 아침 준비 기록") {
+                    val s = vm.prepSamples()
+                    Text("기록 ${s.size}개: ${if (s.isEmpty()) "-" else s.joinToString(", ") { "${it}분" }}", fontSize = 13.sp)
+                    Text("추정 준비 시간: ${vm.learnedPrepMinutes?.let { "${it}분" } ?: "3번 이상 기록되면 계산"} · 자동 조정 ${if (vm.autoPrep) "켜짐" else "꺼짐"}", fontSize = 13.sp)
+                }
+            }
+
+            // ---------- 8. 기기 정보 ----------
+            item {
+                DevCard("📱 앱·기기") {
+                    val pi = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() }
+                    Text(
+                        "앱 v${pi?.versionName ?: "?"} (${if (Build.VERSION.SDK_INT >= 28) pi?.longVersionCode else ""})\n" +
+                            "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                        fontSize = 13.sp, fontFamily = FontFamily.Monospace,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("개발자 모드", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = vm.devMode, onCheckedChange = { vm.changeDevMode(it); if (!it) onBack() })
+                    }
+                }
+            }
+
+            // ---------- 테스트 기록 ----------
+            item {
+                DevCard("🧾 테스트 기록") {
+                    if (log.isEmpty()) Text("버튼을 누르면 여기에 남아요", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    log.forEach { Text(it, fontSize = 12.sp, fontFamily = FontFamily.Monospace) }
+                }
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+    LaunchedEffect(Unit) { vm.refreshAlarms() }
+}
+
+private fun fmt(ms: Long): String =
+    Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime().toString().replace('T', ' ').take(16)
+
+@Composable
+private fun DevCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(AppColors.Card, RoundedCornerShape(18.dp)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+private fun StatusLine(title: String, ok: Boolean, detail: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Text(if (ok) "✅" else "⚠️", fontSize = 14.sp, modifier = Modifier.width(28.dp))
+        Column {
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (ok) AppColors.TextPrimary else Color(0xFFFFB74D))
+            Text(detail, fontSize = 12.sp, color = AppColors.TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun DevButton(text: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick, enabled = enabled, modifier = modifier.height(48.dp),
+        border = BorderStroke(1.dp, AppColors.Outline), shape = RoundedCornerShape(14.dp),
+    ) { Text(text, color = if (enabled) AppColors.TextPrimary else AppColors.Passed, fontSize = 14.sp, maxLines = 1) }
+}

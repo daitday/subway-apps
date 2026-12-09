@@ -101,7 +101,7 @@ fun MainScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Header(onShowSettings, onShowInfo, onShowHelp) { vm.screen = Screen.Alarm }
+        Header(onShowSettings, onShowInfo, onShowHelp, if (vm.devMode) ({ vm.screen = Screen.Dev }) else null) { vm.screen = Screen.Alarm }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
@@ -219,7 +219,7 @@ fun MainScreen(
 }
 
 @Composable
-private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, onShowAlarm: () -> Unit) {
+private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, onShowDev: (() -> Unit)? = null, onShowAlarm: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -243,6 +243,7 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
                 DropdownMenuItem(text = { Text("❓ 도움말") }, onClick = { menu = false; onShowHelp() })
                 DropdownMenuItem(text = { Text("⚙ 설정") }, onClick = { menu = false; onShowSettings() })
                 DropdownMenuItem(text = { Text("📄 라이선스 · 개인정보") }, onClick = { menu = false; onShowInfo() })
+                if (onShowDev != null) DropdownMenuItem(text = { Text("🛠 개발자 모드") }, onClick = { menu = false; onShowDev() })
             }
         }
     }

@@ -42,6 +42,8 @@ sealed interface Screen {
     data object Alarm : Screen
     /** 알람 편집. id = null 이면 새 알람 */
     data class AlarmEdit(val id: Long?) : Screen
+    /** 개발자 모드: 기능 테스트·상태·기록 */
+    data object Dev : Screen
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -529,6 +531,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshAlarms() { alarms = prefs.alarms }
+
+    // ---- 개발자 모드 ----
+    var devMode by mutableStateOf(prefs.devMode)
+        private set
+    fun changeDevMode(on: Boolean) { devMode = on; prefs.devMode = on }
+    /** 탑승 기록이 바뀌면(테스트 기록 추가·삭제) 화면·알람 다시 계산 */
+    fun onBoardLogChanged() { rescheduleDeparture() }
+    val wakeSoundKey: String get() = prefs.wakeSound
+    fun prepSamples(): List<Int> = prefs.prepSamples()
 
     /** 새 알람 기본값 (편집 화면에서 저장해야 실제로 생김) */
     fun newAlarmDraft(): com.daitday.subwayalarm.data.AlarmItem = withComputed(

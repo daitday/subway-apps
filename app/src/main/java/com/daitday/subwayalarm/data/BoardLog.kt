@@ -64,6 +64,8 @@ object BoardLog {
         sp(context).edit().putString(PREF, o.toString()).apply()
     }
 
+    fun keys(context: Context): List<String> = all(context).keys().asSequence().toList()
+
     fun clear(context: Context, key: String) {
         val o = all(context); o.remove(key)
         sp(context).edit().putString(PREF, o.toString()).apply()

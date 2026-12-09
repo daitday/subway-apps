@@ -67,12 +67,23 @@ object DepartureAlarm {
     const val EXTRA_SOUND = "sound"
 
     /** 테스트 알람: [seconds]초 뒤 실제와 똑같이 울림 */
-    fun scheduleTest(context: Context, seconds: Int, sound: String) {
+    fun scheduleTest(context: Context, seconds: Int, sound: String, stage: Int = STAGE_WAKE) {
         set(
             context, TEST_CODE, System.currentTimeMillis() + seconds * 1000L,
-            intentFor(context).putExtra(EXTRA_TEST, true).putExtra(EXTRA_SOUND, sound).putExtra(EXTRA_STAGE, STAGE_WAKE),
+            intentFor(context).putExtra(EXTRA_TEST, true).putExtra(EXTRA_SOUND, sound).putExtra(EXTRA_STAGE, stage),
         )
     }
+
+    /** 개발자 모드: 테스트 알람이 예약돼 있으면 취소 */
+    fun cancelTest(context: Context) {
+        val am = context.getSystemService(AlarmManager::class.java)
+        PendingIntent.getBroadcast(context, TEST_CODE, intentFor(context), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            ?.let { am.cancel(it); it.cancel() }
+    }
+
+    /** 예약해 둔 다음 알람 시각(시스템 알람 시계 기준) */
+    fun nextSystemAlarm(context: Context): Long? =
+        context.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime
 
     /** 예약해 둔 모든 알람 취소 */
     fun cancelAll(context: Context) {
@@ -257,6 +268,14 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
             return
         }
         if (intent.getBooleanExtra(DepartureAlarm.EXTRA_TEST, false)) {
+            val stage = intent.getIntExtra("stage", DepartureAlarm.STAGE_WAKE)
+            if (stage == DepartureAlarm.STAGE_LEAVE) {
+                AlarmRingService.start(
+                    context, DepartureAlarm.TEST_ALARM_ID, DepartureAlarm.STAGE_LEAVE, System.currentTimeMillis(),
+                    "🧪 지금 나가세요! (테스트)", "출발 알람이 잘 울리고 있어요. 실제로는 첫 버스·약속 시각이 함께 나와요.", null,
+                )
+                return
+            }
             AlarmRingService.start(
                 context, DepartureAlarm.TEST_ALARM_ID, DepartureAlarm.STAGE_WAKE, System.currentTimeMillis(),
                 "🔔 테스트 알람", "알람이 잘 울리고 있어요! 실제 알람도 이렇게 울려요.",

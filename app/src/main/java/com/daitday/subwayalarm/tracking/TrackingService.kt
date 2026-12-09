@@ -151,6 +151,7 @@ class TrackingService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> startTracking(intent)
+            ACTION_SIMULATE -> { simulateArrival(intent); return START_NOT_STICKY }
             else -> {
                 // 시스템이 인텐트 없이 재시작한 경우 등: 경로가 없으니 종료
                 if (route == null) { stopSelfSafely(); return START_NOT_STICKY }
@@ -307,39 +308,31 @@ class TrackingService : Service() {
             rem == 0 && t.estimated -> {
                 if (firedAlerts.add("$k-est")) {
                     firedAlerts += listOf("$k-1", "$k-2")
-                    Notifications.alert(
-                        this, "곧 ${target.name} 도착 예정",
-                        "GPS 신호가 약해서 시간으로 계산했어요. 안내 방송·역 이름을 확인하고 내리세요.", arrival = false,
-                    )
-                    AlarmPlayer.short(this, sound)
+                    TripAlerts.estimatedArrival(this, target.name, sound)
                 }
                 return
             }
             rem == 0 && firedAlerts.add("$k-0") -> {
                 firedAlerts += listOf("$k-1", "$k-2")
                 if (isFinal) {
-                    Notifications.alert(this, "${target.name} 도착!", "지금 내리세요. 알림을 눌러 알람을 끌 수 있어요.", arrival = true)
-                    AlarmPlayer.arrival(this, sound)
+                    TripAlerts.arrived(this, target.name, sound)
                     finishAfterArrival()
                 } else {
                     val next = r.stops[legEnd + 1]
                     val title = if (target.isBus) "${target.name} 정류장에서 내리세요" else "${target.name}역에서 내리세요"
                     val text = if (next.station.isBus) "${next.station.name} 정류장에서 ${next.line.short}번 버스로 갈아타세요"
                     else "${next.station.name}역에서 ${next.line.name}을 타세요"
-                    Notifications.alert(this, title, text, arrival = false)
-                    AlarmPlayer.short(this, sound)
+                    TripAlerts.alightTransfer(this, title, text, sound)
                 }
                 return
             }
             rem == 1 && prefs.alertOneBefore && firedAlerts.add("$k-1") -> {
                 firedAlerts += "$k-2"
-                Notifications.alert(this, "다음 ${unit}은 ${target.name}입니다$est", "내릴 준비를 하세요 (현재 $current$est)", arrival = false)
-                AlarmPlayer.short(this, sound)
+                TripAlerts.oneBefore(this, target.name, unit, current, est, sound)
                 return
             }
             rem == 2 && prefs.alertTwoBefore && firedAlerts.add("$k-2") -> {
-                Notifications.alert(this, "${target.name}까지 2정거장$est", "현재 $current$est · 곧 도착합니다", arrival = false)
-                AlarmPlayer.short(this, sound)
+                TripAlerts.twoBefore(this, target.name, current, est, sound)
                 return
             }
         }
@@ -443,6 +436,39 @@ class TrackingService : Service() {
         if (r.stops.isEmpty()) return
     }
 
+    /**
+     * 개발자 모드: 도착 알람 시뮬레이션. 실제 추적과 같은 포그라운드 서비스 안에서
+     * [delay]초 뒤 2정거장 전 → 5초 → 1정거장 전 → 5초 → 도착 알람을 실제 함수로 울립니다. 화면을 꺼 두고 확인할 수 있어요.
+     */
+    private fun simulateArrival(intent: Intent) {
+        if (route != null) return   // 실제 추적 중에는 하지 않음
+        val names = intent.getStringArrayExtra(EXTRA_SIM_NAMES)?.takeIf { it.size >= 3 } ?: arrayOf("○○", "△△", "도착역")
+        val delaySec = intent.getIntExtra(EXTRA_SIM_DELAY, 0).coerceIn(0, 600)
+        val unit = intent.getStringExtra(EXTRA_SIM_UNIT) ?: "역"
+        val sound = prefs.soundEnabled
+        try {
+            ServiceCompat.startForeground(
+                this, Notifications.ID_TRACKING,
+                Notifications.tracking(this, "🧪 도착 알람 테스트", "${delaySec}초 뒤 '${names[2]}' 2정거장 전 알림부터 시작해요"),
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0,
+            )
+        } catch (_: Exception) {
+            stopSelf(); return
+        }
+        AlarmPlayer.stop(this)
+        tickJob?.cancel()
+        tickJob = scope.launch {
+            delay(delaySec * 1000L)
+            TripAlerts.twoBefore(this@TrackingService, names[2], names[0], "", sound)
+            delay(SIM_STEP_MS)
+            TripAlerts.oneBefore(this@TrackingService, names[2], unit, names[1], "", sound)
+            delay(SIM_STEP_MS)
+            TripAlerts.arrived(this@TrackingService, names[2], sound)
+            ServiceCompat.stopForeground(this@TrackingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
     private fun finishAfterArrival() {
         motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
@@ -488,6 +514,11 @@ class TrackingService : Service() {
         const val ACTION_START = "com.daitday.subwayalarm.START"
         const val ACTION_STOP = "com.daitday.subwayalarm.STOP"
         const val ACTION_BOARDED = "com.daitday.subwayalarm.BOARDED"
+        const val ACTION_SIMULATE = "com.daitday.subwayalarm.SIMULATE"
+        private const val EXTRA_SIM_NAMES = "simNames"
+        private const val EXTRA_SIM_DELAY = "simDelay"
+        private const val EXTRA_SIM_UNIT = "simUnit"
+        private const val SIM_STEP_MS = 5_000L
         private const val BUS_BOARD_SPEED_MS = 4.2f   // 시속 15km
         private const val FALLBACK_GRACE_MS = 180_000L
         private const val EXTRA_PLAN = "plan"
@@ -505,6 +536,16 @@ class TrackingService : Service() {
         /** '탔어요': GPS 대신 승차 확인 */
         fun boarded(context: Context) {
             context.startService(Intent(context, TrackingService::class.java).setAction(ACTION_BOARDED))
+        }
+
+        /** 개발자 모드: [names] = (2정거장 전 역, 1정거장 전 역, 도착역) */
+        fun simulate(context: Context, names: List<String>, unit: String, delaySec: Int) {
+            val intent = Intent(context, TrackingService::class.java)
+                .setAction(ACTION_SIMULATE)
+                .putExtra(EXTRA_SIM_NAMES, names.toTypedArray())
+                .putExtra(EXTRA_SIM_UNIT, unit)
+                .putExtra(EXTRA_SIM_DELAY, delaySec)
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {

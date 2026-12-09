@@ -280,7 +280,11 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         }
         is Screen.About -> {
             BackHandler { vm.screen = Screen.Main }
-            AboutScreen(onBack = { vm.screen = Screen.Main })
+            AboutScreen(onBack = { vm.screen = Screen.Main }, devMode = vm.devMode, onDevUnlock = { vm.changeDevMode(true) })
+        }
+        is Screen.Dev -> {
+            BackHandler { vm.screen = Screen.Main }
+            DevScreen(vm, onBack = { vm.screen = Screen.Main })
         }
         is Screen.Bus -> {
             BackHandler { if (vm.busRoute != null) vm.closeBusRoute() else vm.screen = Screen.Main }

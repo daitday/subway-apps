@@ -144,6 +144,11 @@ class Prefs(context: Context) {
 
     /** 기상 알람 켜짐 (출발 알림이 켜져 있을 때 함께 동작) */
     /** 기상벨: "builtin:…" 또는 content:// URI */
+    /** 개발자 모드 (버전을 7번 누르면 켜짐) */
+    var devMode: Boolean
+        get() = sp.getBoolean("devMode", false)
+        set(v) = sp.edit().putBoolean("devMode", v).apply()
+
     var wakeSound: String
         get() = sp.getString("wakeSound", null) ?: "builtin:wake_chime"
         set(v) = sp.edit().putString("wakeSound", v).apply()

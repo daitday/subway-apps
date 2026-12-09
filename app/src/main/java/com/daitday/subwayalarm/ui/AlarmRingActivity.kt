@@ -96,6 +96,7 @@ class AlarmRingActivity : ComponentActivity() {
                         } else {
                             BigAction("🚶 나가요 (추적 시작)", AppColors.Accent) {
                                 AlarmPlayer.stop(this@AlarmRingActivity)
+                                if (alarmId == DepartureAlarm.TEST_ALARM_ID) { finish(); return@BigAction }
                                 startActivity(
                                     Intent(this@AlarmRingActivity, MainActivity::class.java)
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
