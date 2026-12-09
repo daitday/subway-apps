@@ -354,6 +354,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setDepartAlarm(on: Boolean) { departAlarmOn = on; prefs.departAlarmOn = on; rescheduleDeparture() }
     fun setPrep(min: Int) { prepMinutes = min; prefs.prepMinutes = min; rescheduleDeparture() }
+
+    // ---- 아침 준비 루틴 / 기상 알람 ----
+    var routine by mutableStateOf(prefs.routine)
+        private set
+    val routineMinutes: Int get() = routine.sumOf { it.minutes }
+    var wakeAlarmOn by mutableStateOf(prefs.wakeAlarmOn)
+        private set
+
+    private fun saveRoutine(list: List<com.daitday.subwayalarm.data.RoutineItem>) {
+        routine = list; prefs.routine = list; rescheduleDeparture()
+    }
+    fun addRoutine(emoji: String, label: String, minutes: Int) =
+        saveRoutine(routine + com.daitday.subwayalarm.data.RoutineItem(PlanLeg.newId(), emoji, label, minutes))
+    fun updateRoutine(id: Long, label: String, minutes: Int) =
+        saveRoutine(routine.map { if (it.id == id) it.copy(label = label, minutes = minutes) else it })
+    fun removeRoutine(id: Long) = saveRoutine(routine.filterNot { it.id == id })
+    fun moveRoutine(id: Long, delta: Int) {
+        val list = routine.toMutableList()
+        val i = list.indexOfFirst { it.id == id }; val j = i + delta
+        if (i < 0 || j !in list.indices) return
+        list.add(j, list.removeAt(i)); saveRoutine(list)
+    }
+    fun setWakeAlarm(on: Boolean) {
+        wakeAlarmOn = on; prefs.wakeAlarmOn = on
+        // 기상 알람은 출발 알림과 함께 동작
+        if (on && !departAlarmOn) setDepartAlarm(true) else rescheduleDeparture()
+    }
     fun setRepeat(r: Int) { departRepeat = r; prefs.departRepeat = r; rescheduleDeparture() }
 
     /** 경로·시간이 바뀔 때마다 '나갈 시각'을 다시 계산해서 알림을 다시 예약 */

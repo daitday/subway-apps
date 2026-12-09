@@ -137,6 +137,16 @@ class Prefs(context: Context) {
         get() = sp.getString("departSummary", "") ?: ""
         set(v) = sp.edit().putString("departSummary", v).apply()
 
+    /** 아침 준비 루틴 (처음엔 기본값) */
+    var routine: List<RoutineItem>
+        get() = RoutineItem.listFromJson(sp.getString("routine", null)) ?: RoutineItem.defaults()
+        set(v) = sp.edit().putString("routine", RoutineItem.listToJson(v)).apply()
+
+    /** 기상 알람 켜짐 (출발 알림이 켜져 있을 때 함께 동작) */
+    var wakeAlarmOn: Boolean
+        get() = sp.getBoolean("wakeAlarm", false)
+        set(v) = sp.edit().putBoolean("wakeAlarm", v).apply()
+
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
 
     fun saveFavorites(list: List<Favorite>) {

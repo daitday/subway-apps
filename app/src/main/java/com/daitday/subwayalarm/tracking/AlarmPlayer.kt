@@ -46,7 +46,10 @@ object AlarmPlayer {
     }
 
     /** 도착 알람: 반복 진동 + (설정 시) 알람음 */
-    fun arrival(context: Context, sound: Boolean) {
+    /** 기상 알람: 끌 때까지(최대 5분) 알람음 + 진동 */
+    fun wake(context: Context) = arrival(context, sound = true, maxMs = 5 * 60_000L)
+
+    fun arrival(context: Context, sound: Boolean, maxMs: Long = ARRIVAL_MAX_MS) {
         appContext = context.applicationContext
         stopInternal(context)
         vibrator(context).vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 400, 800, 400), 0))
@@ -63,7 +66,7 @@ object AlarmPlayer {
             }
         }
         TrackingState.update { it.copy(alarmRinging = true) }
-        handler.postDelayed(stopRunnable, ARRIVAL_MAX_MS)
+        handler.postDelayed(stopRunnable, maxMs)
     }
 
     fun stop(context: Context) {

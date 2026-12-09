@@ -23,6 +23,11 @@ object DepartureAlarm {
     const val STAGE_PREP = 0
     const val STAGE_SOON = 1
     const val STAGE_LEAVE = 2
+    const val STAGE_WAKE = 3
+    /** 준비 루틴 단계 i 시작 = STAGE_STEP_BASE + i */
+    const val STAGE_STEP_BASE = 20
+    private const val MAX_STEPS = 10
+    const val ACTION_SNOOZE = "com.daitday.subwayalarm.SNOOZE"
     private const val EXTRA_STAGE = "stage"
     private const val EXTRA_LEAVE_AT = "leaveAt"
     const val EXTRA_START_PLAN = "startPlan"
@@ -37,7 +42,8 @@ object DepartureAlarm {
 
     fun cancel(context: Context) {
         val am = context.getSystemService(AlarmManager::class.java)
-        for (stage in STAGE_PREP..STAGE_LEAVE) {
+        val stages = (STAGE_PREP..STAGE_WAKE) + (STAGE_STEP_BASE until STAGE_STEP_BASE + MAX_STEPS)
+        for (stage in stages) {
             pi(context, stage, 0, PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it); it.cancel() }
         }
     }
@@ -64,8 +70,21 @@ object DepartureAlarm {
         val leave = nextLeave(prefs) ?: return
         val now = LocalDateTime.now()
         val leaveMs = leave.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val routine = prefs.routine.take(MAX_STEPS)
+        val routineMin = routine.sumOf { it.minutes }
+        val wakeAt = leave.minusMinutes(routineMin.toLong())
         val stages = buildList {
-            if (prefs.prepMinutes > 5) add(STAGE_PREP to leave.minusMinutes(prefs.prepMinutes.toLong()))
+            if (prefs.wakeAlarmOn) {
+                // 기상 알람 + 준비 단계마다 '다음: ○○'
+                add(STAGE_WAKE to wakeAt)
+                var t = wakeAt
+                routine.forEachIndexed { i, item ->
+                    if (i > 0) add(STAGE_STEP_BASE + i to t)
+                    t = t.plusMinutes(item.minutes.toLong())
+                }
+            } else if (routineMin > 0) {
+                add(STAGE_PREP to wakeAt)   // 준비 시작 (부드러운 알림)
+            }
             add(STAGE_SOON to leave.minusMinutes(5))
             add(STAGE_LEAVE to leave)
         }
@@ -83,15 +102,39 @@ object DepartureAlarm {
         }
     }
 
+    /** 기상 알람 5분 뒤 다시 */
+    fun snooze(context: Context, leaveAt: Long) {
+        AlarmPlayer.stop(context)
+        NotificationManagerCompat.from(context).cancel(REQ_BASE + STAGE_WAKE)
+        val at = System.currentTimeMillis() + 5 * 60_000L
+        val p = pi(context, STAGE_WAKE, leaveAt, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+        val am = context.getSystemService(AlarmManager::class.java)
+        try {
+            if (ReminderScheduler.canExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p)
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, p)
+        }
+    }
+
     internal fun onFire(context: Context, stage: Int, leaveAt: Long) {
         val prefs = Prefs(context)
         val leave = java.time.Instant.ofEpochMilli(leaveAt).atZone(ZoneId.systemDefault()).toLocalTime()
         val clock = "%02d:%02d".format(leave.hour, leave.minute)
         val target = prefs.planMinuteOfDay.let { "%02d:%02d".format(it / 60, it % 60) }
         val route = prefs.departSummary
-        val (title, text) = when (stage) {
-            STAGE_PREP -> "준비를 시작하세요" to "$clock 에 나가야 $target 도착 · $route"
-            STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나가세요 · 신발 신을 시간!"
+        val routine = prefs.routine
+        val (title, text) = when {
+            stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
+                append("$clock 출발 · $target 도착")
+                routine.firstOrNull()?.let { append(" · 먼저 ${it.emoji} ${it.label} ${it.minutes}분") }
+            }
+            stage >= STAGE_STEP_BASE -> {
+                val item = routine.getOrNull(stage - STAGE_STEP_BASE)
+                "다음: ${item?.emoji ?: ""} ${item?.label ?: "준비"}" to "${item?.minutes ?: 0}분 · $clock 에 나가야 해요"
+            }
+            stage == STAGE_PREP -> "준비를 시작하세요" to "$clock 에 나가야 $target 도착 · $route"
+            stage == STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나가세요 · 신발 신을 시간!"
             else -> "지금 나가세요!" to "지금 나가면 $target 도착 · 눌러서 추적 시작"
         }
         ReminderScheduler.createChannel(context)
@@ -108,9 +151,21 @@ object DepartureAlarm {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(if (stage == STAGE_LEAVE) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
+            .setCategory(if (stage == STAGE_LEAVE || stage == STAGE_WAKE) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(open)
+        if (stage == STAGE_WAKE) {
+            val stop = PendingIntent.getBroadcast(
+                context, REQ_BASE + 12, Intent(context, AlarmStopReceiver::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val snooze = PendingIntent.getBroadcast(
+                context, REQ_BASE + 13,
+                Intent(context, DepartureAlarmReceiver::class.java).setAction(ACTION_SNOOZE).putExtra(EXTRA_LEAVE_AT, leaveAt),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            b.addAction(0, "일어났어요", stop).addAction(0, "5분 뒤", snooze).setDeleteIntent(stop)
+        }
         if (stage == STAGE_LEAVE) {
             b.addAction(0, "추적 시작", open)
             val stop = PendingIntent.getBroadcast(
@@ -121,6 +176,10 @@ object DepartureAlarm {
         }
         if (Notifications.canPost(context)) {
             try { NotificationManagerCompat.from(context).notify(REQ_BASE + stage, b.build()) } catch (_: SecurityException) {}
+        }
+        if (stage == STAGE_WAKE) {
+            AlarmPlayer.wake(context)
+            return
         }
         if (stage == STAGE_LEAVE) {
             AlarmPlayer.arrival(context, prefs.soundEnabled)
@@ -134,6 +193,10 @@ object DepartureAlarm {
 
 class DepartureAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == DepartureAlarm.ACTION_SNOOZE) {
+            DepartureAlarm.snooze(context, intent.getLongExtra("leaveAt", 0))
+            return
+        }
         DepartureAlarm.onFire(context, intent.getIntExtra("stage", DepartureAlarm.STAGE_LEAVE), intent.getLongExtra("leaveAt", 0))
     }
 }
