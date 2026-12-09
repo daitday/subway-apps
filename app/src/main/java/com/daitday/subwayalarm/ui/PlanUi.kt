@@ -231,6 +231,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
     var editingWalkId by remember { mutableStateOf<Long?>(null) }
     var editingRoutine by remember { mutableStateOf<com.daitday.subwayalarm.data.RoutineItem?>(null) }
     var addingRoutine by remember { mutableStateOf(false) }
+    var pickingSound by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -417,6 +418,25 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                     }
                     androidx.compose.material3.Switch(checked = vm.wakeAlarmOn, onCheckedChange = { vm.setWakeAlarm(it) })
                 }
+                if (vm.wakeAlarmOn) {
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .border(BorderStroke(1.dp, AppColors.Button), RoundedCornerShape(14.dp))
+                            .clickable { pickingSound = true }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("🔔 기상벨", fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(72.dp))
+                        Text(
+                            com.daitday.subwayalarm.tracking.WakeSound.displayName(ctx, vm.wakeSound, vm.wakeSoundName),
+                            fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("바꾸기 ▸", fontSize = 13.sp, color = AppColors.Lavender)
+                    }
+                }
                 Text("반복", fontSize = 13.sp, color = AppColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(0 to "한 번", 1 to "평일", 2 to "매일").forEach { (r, t) ->
@@ -462,6 +482,13 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
             title = "${item.emoji} 준비 항목", labelHint = "이름 (예: 씻기)",
             onSave = { label, min -> vm.updateRoutine(item.id, label.ifBlank { item.label }, min); editingRoutine = null },
             onDismiss = { editingRoutine = null },
+        )
+    }
+    if (pickingSound) {
+        WakeSoundDialog(
+            currentKey = vm.wakeSound, currentName = vm.wakeSoundName,
+            onSave = { k, n -> vm.setWakeSound(k, n); pickingSound = false },
+            onDismiss = { pickingSound = false },
         )
     }
     if (addingRoutine) {

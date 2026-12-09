@@ -362,6 +362,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var wakeAlarmOn by mutableStateOf(prefs.wakeAlarmOn)
         private set
 
+    /** 기상벨 */
+    var wakeSound by mutableStateOf(prefs.wakeSound)
+        private set
+    var wakeSoundName by mutableStateOf(prefs.wakeSoundName)
+        private set
+    fun setWakeSound(key: String, name: String) {
+        wakeSound = key; prefs.wakeSound = key
+        wakeSoundName = name; prefs.wakeSoundName = name
+    }
+
     private fun saveRoutine(list: List<com.daitday.subwayalarm.data.RoutineItem>) {
         routine = list; prefs.routine = list; rescheduleDeparture()
     }

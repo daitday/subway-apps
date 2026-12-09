@@ -17,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 /** 진동/소리 재생. 도착 알람은 사용자가 끌 때까지(최대 [ARRIVAL_MAX_MS]) 울립니다. */
 object AlarmPlayer {
     private const val ARRIVAL_MAX_MS = 30_000L
+    private const val WAKE_MAX_MS = 5 * 60_000L
     private val handler = Handler(Looper.getMainLooper())
     private var ringtone: Ringtone? = null
     private val stopRunnable = Runnable { stop(appContext ?: return@Runnable) }
@@ -46,8 +47,19 @@ object AlarmPlayer {
     }
 
     /** 도착 알람: 반복 진동 + (설정 시) 알람음 */
-    /** 기상 알람: 끌 때까지(최대 5분) 알람음 + 진동 */
-    fun wake(context: Context) = arrival(context, sound = true, maxMs = 5 * 60_000L)
+    /** 기상 알람: 고른 벨소리를 점점 크게, 끌 때까지(최대 5분) + 진동. 벨소리 재생이 안 되면 기본 알람음 */
+    fun wake(context: Context) {
+        val key = com.daitday.subwayalarm.data.Prefs(context).wakeSound
+        appContext = context.applicationContext
+        stopInternal(context)
+        if (!WakeSound.play(context, key, loop = true, rampUp = true)) {
+            arrival(context, sound = true, maxMs = WAKE_MAX_MS)
+            return
+        }
+        vibrator(context).vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 400, 800, 400), 0))
+        TrackingState.update { it.copy(alarmRinging = true) }
+        handler.postDelayed(stopRunnable, WAKE_MAX_MS)
+    }
 
     fun arrival(context: Context, sound: Boolean, maxMs: Long = ARRIVAL_MAX_MS) {
         appContext = context.applicationContext
@@ -79,6 +91,7 @@ object AlarmPlayer {
         handler.removeCallbacks(stopRunnable)
         ringtone?.stop()
         ringtone = null
+        WakeSound.stop()
         vibrator(context).cancel()
     }
 }

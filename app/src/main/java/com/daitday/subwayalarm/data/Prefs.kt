@@ -143,6 +143,16 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("routine", RoutineItem.listToJson(v)).apply()
 
     /** 기상 알람 켜짐 (출발 알림이 켜져 있을 때 함께 동작) */
+    /** 기상벨: "builtin:…" 또는 content:// URI */
+    var wakeSound: String
+        get() = sp.getString("wakeSound", null) ?: "builtin:wake_chime"
+        set(v) = sp.edit().putString("wakeSound", v).apply()
+
+    /** 기상벨 표시 이름 (내 파일·휴대폰 알람음) */
+    var wakeSoundName: String
+        get() = sp.getString("wakeSoundName", "") ?: ""
+        set(v) = sp.edit().putString("wakeSoundName", v).apply()
+
     var wakeAlarmOn: Boolean
         get() = sp.getBoolean("wakeAlarm", false)
         set(v) = sp.edit().putBoolean("wakeAlarm", v).apply()
