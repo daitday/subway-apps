@@ -47,6 +47,7 @@ import com.daitday.subwayalarm.data.BuiltPlan
 import com.daitday.subwayalarm.data.Journey
 import com.daitday.subwayalarm.data.PlanLeg
 import com.daitday.subwayalarm.data.TimeItem
+import com.daitday.subwayalarm.data.BoardLog
 import com.daitday.subwayalarm.data.formatDuration
 import java.time.LocalTime
 
@@ -216,15 +217,31 @@ internal fun WalkDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
-    val overrides = vm.legMinutes
-    val total = built.totalSeconds(overrides)
+    val rawOverrides = vm.legMinutes
     val byArrival = vm.planByArrival
     val baseMinute = vm.planMinute
     val now = LocalTime.now()
     val buffer = if (byArrival) vm.bufferMinutes else 0
-    val start: LocalTime = if (byArrival) {
-        LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong()).minusSeconds(total.toLong()).minusMinutes(buffer.toLong())
+    val start0: LocalTime = if (byArrival) {
+        LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong())
+            .minusSeconds(built.totalSeconds(rawOverrides).toLong()).minusMinutes(buffer.toLong())
     } else if (baseMinute < 0) now else LocalTime.of(0, 0).plusMinutes(baseMinute.toLong())
+    // 첫 수단이 버스면: 최근 3일 실제 탑승 기록으로 '평소 타는 버스'에 맞춤 (첫날은 기준표대로)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val firstRideItem = built.items.firstOrNull { it.kind == TimeItem.Kind.RIDE }
+    val preItems = if (firstRideItem == null) emptyList() else built.items.takeWhile { it !== firstRideItem }
+    val boardLearn: BoardLog.Learned? = if (byArrival && firstRideItem?.isBus == true) {
+        val boardAt0 = start0.plusSeconds(preItems.sumOf { built.itemSeconds(it, rawOverrides) }.toLong())
+        val day = if (now.isAfter(start0)) java.time.LocalDate.now().plusDays(1) else java.time.LocalDate.now()
+        BoardLog.learn(ctx, firstRideItem.key, BoardLog.isWeekend(day), boardAt0.hour * 60 + boardAt0.minute)
+    } else null
+    val learnedBoard = boardLearn?.minute?.takeIf { it >= 0 }
+    val firstWaitItem = preItems.lastOrNull { it.kind == TimeItem.Kind.WAIT }
+    val overrides = if (learnedBoard != null && firstWaitItem != null) rawOverrides + (firstWaitItem.key to BoardLog.MARGIN_MIN) else rawOverrides
+    val total = built.totalSeconds(overrides)
+    val start: LocalTime = if (learnedBoard != null) {
+        LocalTime.of(learnedBoard / 60, learnedBoard % 60).minusSeconds(preItems.sumOf { built.itemSeconds(it, overrides) }.toLong())
+    } else start0
     val arrive = start.plusSeconds(total.toLong())
     var picking by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TimeItem?>(null) }
@@ -278,6 +295,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                         fontSize = 20.sp, fontWeight = FontWeight.Bold,
                     )
                     Text("${firstRide.detail.substringBefore(" →")}에서", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    if (firstRide.isBus && boardLearn != null) BoardSourceNote(boardLearn)
                 }
                 Text("🏠 ${hhmm(start)}에 집에서 나가기", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 if (prep > 0) Text("⏰ ${hhmm(start.minusMinutes(prep.toLong()))}에 일어나기 (준비 ${prep}분)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -492,4 +510,16 @@ internal fun RoutineAddDialog(onAdd: (String, String, Int) -> Unit, onDismiss: (
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
+}
+
+/** 버스 탈 시각이 어디서 나왔는지: 최근 탑승 기록 / 기준표(기록 쌓는 중) */
+@Composable
+internal fun BoardSourceNote(l: BoardLog.Learned) {
+    val text = when {
+        l.minute >= 0 && l.count >= 3 -> "📊 최근 3일 실제 탑승 기록 기준 (평소 %02d:%02d 버스)".format(l.minute / 60, l.minute % 60)
+        l.minute >= 0 -> "📊 탑승 기록 ${l.count}일 기준 (평소 %02d:%02d 버스 · 3일까지 쌓는 중)".format(l.minute / 60, l.minute % 60)
+        l.minute == -2 -> "⚠ 기록된 버스로는 약속에 빠듯해서 기준표로 계산했어요"
+        else -> "📋 기준표 기준 · 탑승 기록 쌓는 중 (${l.samples.coerceAtMost(3)}/3) · 추적을 켜고 다니면 실제 버스 시각을 배워요"
+    }
+    Text(text, fontSize = 13.sp, color = if (l.minute >= 0) AppColors.Accent else AppColors.TextSecondary)
 }

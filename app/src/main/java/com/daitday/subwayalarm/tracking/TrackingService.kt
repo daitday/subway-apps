@@ -18,6 +18,7 @@ import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.data.Route
 import com.daitday.subwayalarm.data.BuiltPlan
 import com.daitday.subwayalarm.data.Plan
+import com.daitday.subwayalarm.data.BoardLog
 import com.daitday.subwayalarm.data.SubwayData
 import com.daitday.subwayalarm.data.formatDuration
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -187,6 +188,12 @@ class TrackingService : Service() {
         // 계획상 승차 시각 + 3분이 지나도 아무 신호가 없으면 계획대로 탔다고 가정
         val fallbackAt = arriveAt + (waits.getOrElse(0) { 0.0 } * 1000).toLong() + FALLBACK_GRACE_MS
         tracker = StationTracker(r, true, segments, waits, startAt, arriveAt, fallbackAt)
+        // 첫 수단이 버스면 실제 탑승 시각을 기록해서 다음 알람에 반영 (최근 3일 학습)
+        val firstRide = b?.items?.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE }
+        boardKey = firstRide?.takeIf { it.isBus }?.key ?: ""
+        recordedBoardAt = null
+        trackingStartedAt = startAt
+        if (firstRide != null && boardKey.isNotEmpty()) tracker?.watchBoarding(firstRide.start, firstRide.end)
         motion?.stop()
         motion = MotionSensors(this, motionListener).also { it.start() }
         // 아침 준비 학습: 집을 나선 시각 기록 (일어난 지 3시간 안일 때만 짝지어짐)
@@ -235,7 +242,25 @@ class TrackingService : Service() {
         }
     }
 
+    private var boardKey = ""
+    private var recordedBoardAt: Long? = null
+    private var trackingStartedAt = 0L
+
+    /** 첫 버스 탑승을 확인하면 기록하고 알람을 다시 예약 (내일 알람부터 그 버스 시각 반영) */
+    private fun maybeRecordBoard() {
+        val t = tracker ?: return
+        val at = t.watchedBoardAt ?: return
+        if (boardKey.isEmpty() || at == recordedBoardAt) return
+        // 추적 시작 뒤 2시간 안의 탑승만 (오래 켜 둔 추적의 엉뚱한 기록 방지)
+        if (at < trackingStartedAt - 10 * 60_000L || at - trackingStartedAt > 2 * 3600_000L) return
+        recordedBoardAt = at
+        val wall = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - at)
+        BoardLog.record(this, boardKey, wall, t.watchedBoardInferred)
+        runCatching { DepartureAlarm.schedule(this) }
+    }
+
     private fun onProgress() {
+        maybeRecordBoard()
         val r = route ?: return
         val t = tracker ?: return
         val idx = t.currentIndex

@@ -483,7 +483,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val target = targetFor(a)
         val firstRide = b.items.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE }
         val firstWait = b.items.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.WAIT }
-        return a.copy(
+        val computed = a.copy(
             targetMinute = target ?: a.targetMinute,
             hasTarget = target != null,
             bufferMin = bufferFor(a),
@@ -494,7 +494,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             firstWaitSec = firstWait?.let { b.itemSeconds(it, legMinutes) } ?: 0,
             firstRide = firstRide?.let { if (it.isBus) it.label else "지하철 " + (b.route?.stops?.getOrNull(it.start)?.line?.name ?: "") }?.trim() ?: "",
             firstStop = firstRide?.let { b.route?.stops?.getOrNull(it.start)?.station?.name } ?: "",
+            boardKey = firstRide?.takeIf { it.isBus }?.key ?: "",
         )
+        return com.daitday.subwayalarm.data.AlarmItem.withLearning(getApplication(), computed)
     }
 
     // ---- 아침 준비 스마트 추정 ----

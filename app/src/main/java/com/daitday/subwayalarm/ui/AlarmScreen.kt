@@ -316,6 +316,14 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         if (calc.firstRide.isNotEmpty()) {
                             CalcRow("🚶", "${calc.firstStop} 도착", calc.atStopMinute, small = true)
                             CalcRow(if (calc.firstRide.contains("버스")) "🚌" else "🚇", "${calc.firstRide} 타기", calc.boardMinute, strong = true)
+                            if (calc.boardKey.isNotEmpty()) {
+                                val we = calc.primaryWeekend
+                                BoardSourceNote(
+                                    com.daitday.subwayalarm.data.BoardLog.Learned(
+                                        calc.learned(we), if (we) calc.learnWeN else calc.learnWdN, if (we) calc.learnWeS else calc.learnWdS,
+                                    )
+                                )
+                            }
                         }
                         CalcRow("🏁", "도착 (여유 ${calc.bufferMin}분)", calc.targetMinute - calc.bufferMin, small = true)
                         CalcRow("📍", "약속", calc.targetMinute, small = true)

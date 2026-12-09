@@ -70,6 +70,25 @@ class StationTracker(
 
     private fun setAnchor(index: Int, at: Long) { anchorIndex = index; anchorAt = at }
 
+    // ---------------- 첫 버스 탑승 시각 기록 (학습용) ----------------
+    private var watchStart = -1
+    private var watchEnd = -1
+    /** 첫 버스에 실제로 탄 시각(elapsedRealtime). 직접 감지 또는 다음 정류장 GPS에서 역산 */
+    var watchedBoardAt: Long? = null
+        private set
+    var watchedBoardInferred = false
+        private set
+
+    /** [start] 정류장에서 타서 [end]에서 내리는 첫 버스의 탑승 시각을 기록 */
+    fun watchBoarding(start: Int, end: Int) { watchStart = start; watchEnd = end }
+
+    private fun noteBoard(index: Int, at: Long, inferred: Boolean) {
+        if (index != watchStart) return
+        val prev = watchedBoardAt
+        if (prev != null && (!watchedBoardInferred || inferred)) return
+        watchedBoardAt = at; watchedBoardInferred = inferred
+    }
+
     // ---------------- 1. GPS ----------------
 
     /** @return 현재 위치가 바뀌었으면 true */
@@ -89,6 +108,11 @@ class StationTracker(
         }
         if (best < 0) return false
         lastFixAt = nowMs
+
+        // 첫 버스를 탄 순간을 못 잡았는데 그 버스의 다음 정류장들에서 잡힘 → 탑승 시각 역산
+        if (watchStart >= 0 && watchedBoardAt == null && best in (watchStart + 1)..minOf(watchEnd, watchStart + 4)) {
+            noteBoard(watchStart, nowMs - (rideSec(watchStart, best) * 1000).toLong(), inferred = true)
+        }
 
         // 출발 전 확인 없이 곧장 중간 정류장에서 잡혔다면: 탑승 시각을 거꾸로 계산
         if (awaitingFirstFix && best > 0) {
@@ -133,6 +157,7 @@ class StationTracker(
 
     /** 차량에 탔다(활동 인식 '차량' / 버스 속도). 지금 위치가 승차 지점이면 지금 출발한 것으로 맞춤 */
     fun onBoarded(nowMs: Long): Boolean {
+        if (awaitingFirstFix || (isRideStart(currentIndex) && anchorIndex == currentIndex)) noteBoard(currentIndex, nowMs, inferred = false)
         if (awaitingFirstFix) {
             awaitingFirstFix = false
             estimated = currentIndex != confirmedIndex

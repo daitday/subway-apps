@@ -9,6 +9,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.daitday.subwayalarm.R
 import com.daitday.subwayalarm.data.AlarmItem
+import com.daitday.subwayalarm.data.BoardLog
 import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.ui.MainActivity
 import java.time.Instant
@@ -90,7 +91,7 @@ object DepartureAlarm {
             val date = now.toLocalDate().plusDays(d.toLong())
             if (a.days != 0 && a.days and (1 shl (date.dayOfWeek.value - 1)) == 0) continue
             val leave = date.atTime(a.targetMinute / 60, a.targetMinute % 60)
-                .minusMinutes(a.bufferMin.toLong()).minusSeconds(a.offsetSec.toLong())
+                .minusMinutes(a.bufferMin.toLong()).minusSeconds(a.offsetFor(BoardLog.isWeekend(date)).toLong())
             // 기상 알람이 아직 안 지났으면 이 회차
             val first = if (a.wakeOn) leave.minusMinutes(a.routineMin.toLong()) else leave.minusMinutes(5)
             if (first.isAfter(now) || leave.isAfter(now)) return leave
@@ -116,7 +117,9 @@ object DepartureAlarm {
         val now = LocalDateTime.now()
         val zone = ZoneId.systemDefault()
         val codes = HashSet<Int>()
-        for (a in prefs.alarms) {
+        for (raw in prefs.alarms) {
+            // 최근 탑승 기록을 매번 새로 반영 (어제 탄 기록이 오늘 밤 예약에 바로 반영)
+            val a = AlarmItem.withLearning(context, raw)
             if (!a.enabled || !a.hasTarget || (!a.wakeOn && !a.departOn)) continue
             val leave = nextLeave(a, now) ?: continue
             val leaveMs = leave.atZone(zone).toInstant().toEpochMilli()
@@ -171,17 +174,19 @@ object DepartureAlarm {
     internal fun onFire(context: Context, alarmId: Long, stage: Int, leaveAt: Long) {
         val prefs = Prefs(context)
         if (alarmId == TEST_ALARM_ID) return
-        val a = prefs.alarms.firstOrNull { it.id == alarmId } ?: return
+        val a = prefs.alarms.firstOrNull { it.id == alarmId }?.let { AlarmItem.withLearning(context, it) } ?: return
         if (stage == STAGE_RESCHEDULE) { finishRound(context, a); return }
 
-        val leave = Instant.ofEpochMilli(leaveAt).atZone(ZoneId.systemDefault()).toLocalTime()
+        val leaveZ = Instant.ofEpochMilli(leaveAt).atZone(ZoneId.systemDefault())
+        val leave = leaveZ.toLocalTime()
+        val boardClock = AlarmItem.hhmm(a.boardMinuteFor(BoardLog.isWeekend(leaveZ.toLocalDate())))
         val clock = "%02d:%02d".format(leave.hour, leave.minute)
         val target = AlarmItem.hhmm(a.targetMinute)
         val routine = prefs.effectiveRoutine()
         val label = a.name.ifBlank { "약속" }
         val (title, text) = when {
             stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
-                if (a.firstRide.isNotEmpty()) append("${AlarmItem.hhmm(a.boardMinute)} ${a.firstRide} 탑승 · ")
+                if (a.firstRide.isNotEmpty()) append("$boardClock ${a.firstRide} 탑승 · ")
                 append("$clock 집 나서기 · $target $label")
                 routine.firstOrNull()?.let { append(" · 먼저 ${it.emoji} ${it.label} ${it.minutes}분") }
             }
@@ -190,7 +195,7 @@ object DepartureAlarm {
                 "다음: ${item?.emoji ?: ""} ${item?.label ?: "준비"}" to "${item?.minutes ?: 0}분 · $clock 에 나가야 해요"
             }
             stage == STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나가세요 · 신발 신을 시간!"
-            else -> "지금 나가세요!" to (if (a.firstRide.isNotEmpty()) "${AlarmItem.hhmm(a.boardMinute)} ${a.firstStop}에서 ${a.firstRide} · " else "") + "$target $label · 눌러서 추적 시작"
+            else -> "지금 나가세요!" to (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "$target $label · 눌러서 추적 시작"
         }
         ReminderScheduler.createChannel(context)
         val nid = code(alarmId, stage)
