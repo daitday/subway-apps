@@ -130,7 +130,7 @@ class TrackingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_BOARDED -> {
-                if (tracker?.confirmBoarding(SystemClock.elapsedRealtime()) == true) onProgress()
+                if (tracker?.onBoarded(SystemClock.elapsedRealtime()) == true) onProgress()
                 return START_REDELIVER_INTENT
             }
             ACTION_STOP -> {
