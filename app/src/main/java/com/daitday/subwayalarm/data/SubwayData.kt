@@ -31,6 +31,8 @@ data class RouteStop(
     val station: Station,
     val line: Line,
     val transferFrom: Line? = null,
+    /** 이 역/정류장 직전이 걸어서 갈아타는 구간이면 true (계획의 새 탑승 구간 시작) */
+    val walkBefore: Boolean = false,
 )
 
 data class Route(val stops: List<RouteStop>) {
@@ -43,7 +45,7 @@ data class Route(val stops: List<RouteStop>) {
     fun segmentLine(i: Int): Line = stops[i + 1].transferFrom ?: stops[i + 1].line
 
     /** i → i+1 구간이 지하철역 ↔ 버스 정류장 사이의 도보 이동인지 */
-    fun isWalk(i: Int): Boolean = stops[i].station.isBus != stops[i + 1].station.isBus
+    fun isWalk(i: Int): Boolean = stops[i + 1].walkBefore || stops[i].station.isBus != stops[i + 1].station.isBus
 
     val subwayHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && !stops[it + 1].station.isBus }
     val busHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && stops[it + 1].station.isBus }
@@ -176,7 +178,7 @@ data class Route(val stops: List<RouteStop>) {
     /** 내려야 하는 지점들: 버스↔지하철(또는 버스↔버스)로 갈아타는 곳, 그리고 최종 목적지 */
     fun legEnds(): List<Int> =
         (0 until stops.lastIndex).filter {
-            stops[it + 1].transferFrom != null && (stops[it].station.isBus || stops[it + 1].station.isBus)
+            isWalk(it) || (stops[it + 1].transferFrom != null && (stops[it].station.isBus || stops[it + 1].station.isBus))
         } + stops.lastIndex
 
     /** 출발역에서 처음 타는 노선의 진행 방향(첫 환승역 또는 도착역) */

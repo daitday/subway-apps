@@ -1,0 +1,361 @@
+package com.daitday.subwayalarm.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.daitday.subwayalarm.data.BuiltPlan
+import com.daitday.subwayalarm.data.Journey
+import com.daitday.subwayalarm.data.PlanLeg
+import com.daitday.subwayalarm.data.TimeItem
+import com.daitday.subwayalarm.data.formatDuration
+import java.time.LocalTime
+
+// ======================= 경로 구성 =======================
+
+/** 구간 목록: 걷기/버스/지하철을 순서대로. 눌러서 수정, ↑↓로 순서 변경, ✕로 삭제 */
+@Composable
+fun PlanLegList(
+    vm: AppViewModel,
+    editable: Boolean,
+    onAddBus: (insertIndex: Int, editLegId: Long?) -> Unit,
+) {
+    val legs = vm.plan.legs
+    var editingWalk by remember { mutableStateOf<PlanLeg.Walk?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (legs.isEmpty()) {
+            Text(
+                "아래 버튼으로 집에서 목적지까지 구간을 순서대로 추가하세요.\n예) 🚶 걷기 → 🚌 버스 → 🚇 지하철 → 🚶 걷기",
+                color = AppColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp),
+            )
+        }
+        legs.forEachIndexed { i, leg ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .border(BorderStroke(1.dp, AppColors.Button), RoundedCornerShape(16.dp))
+                    .clickable(enabled = editable) {
+                        when (leg) {
+                            is PlanLeg.Walk -> editingWalk = leg
+                            is PlanLeg.Subway -> vm.startEditSubway(leg.id)
+                            is PlanLeg.Bus -> onAddBus(i, leg.id)
+                        }
+                    }
+                    .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${i + 1}", color = AppColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.width(18.dp))
+                when (leg) {
+                    is PlanLeg.Walk -> {
+                        Text("🚶", fontSize = 20.sp, modifier = Modifier.width(36.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(leg.label.ifBlank { vm.plan.defaultWalkLabel(i) }, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text("걷기 ${leg.minutes}분", fontSize = 13.sp, color = AppColors.TextSecondary)
+                        }
+                    }
+                    is PlanLeg.Subway -> {
+                        val st = vm.data.station(leg.from)
+                        val r = remember(leg) {
+                            val a = vm.data.station(leg.from); val b = vm.data.station(leg.to)
+                            if (a != null && b != null) vm.data.findRoute(a, b) else null
+                        }
+                        val line = r?.stops?.first()?.line ?: st?.let { vm.data.linesOf(it).firstOrNull() }
+                        if (line != null) LineBadge(line, 28.dp) else Text("🚇", fontSize = 20.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${leg.from} → ${leg.to}", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (r == null) "경로 없음" else "${r.firstDirection().name} 방향 · ${r.stationCount}역 · 환승 ${r.transfers}회",
+                                fontSize = 13.sp, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    is PlanLeg.Bus -> {
+                        LineBadge(Journey.busLine(leg.leg), 28.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("${leg.leg.board.name} → ${leg.leg.alight.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("${leg.leg.stops.size - 1}정류장", fontSize = 13.sp, color = AppColors.TextSecondary)
+                        }
+                    }
+                }
+                if (editable) {
+                    Column {
+                        IconButton(onClick = { vm.moveLeg(leg.id, -1) }, enabled = i > 0, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.KeyboardArrowUp, "위로", tint = if (i > 0) AppColors.TextSecondary else AppColors.Passed)
+                        }
+                        IconButton(onClick = { vm.moveLeg(leg.id, 1) }, enabled = i < legs.lastIndex, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.KeyboardArrowDown, "아래로", tint = if (i < legs.lastIndex) AppColors.TextSecondary else AppColors.Passed)
+                        }
+                    }
+                    IconButton(onClick = { vm.removeLeg(leg.id) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Close, "삭제", tint = AppColors.TextSecondary)
+                    }
+                }
+            }
+        }
+        if (editable) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AddChip("🚶 걷기", Modifier.weight(1f)) {
+                    val id = vm.addWalk()
+                    editingWalk = vm.plan.legs.firstOrNull { it.id == id } as? PlanLeg.Walk
+                }
+                AddChip("🚌 버스", Modifier.weight(1f)) { onAddBus(legs.size, null) }
+                AddChip("🚇 지하철", Modifier.weight(1f)) { vm.startAddSubway() }
+            }
+        }
+        vm.built.problems.forEach { Text("⚠ $it", color = Color(0xFFFF8A80), fontSize = 13.sp) }
+    }
+
+    editingWalk?.let { w ->
+        WalkDialog(
+            initialLabel = w.label,
+            initialMinutes = w.minutes,
+            onSave = { label, min -> vm.updateWalk(w.id, label, min); editingWalk = null },
+            onDismiss = { editingWalk = null },
+        )
+    }
+}
+
+@Composable
+private fun AddChip(text: String, modifier: Modifier, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick, modifier = modifier,
+        border = BorderStroke(1.dp, AppColors.Outline),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+    ) {
+        Text("+ $text", fontSize = 14.sp, color = AppColors.TextPrimary, maxLines = 1)
+    }
+}
+
+@Composable
+private fun WalkDialog(initialLabel: String, initialMinutes: Int, onSave: (String, Int) -> Unit, onDismiss: () -> Unit) {
+    var label by remember { mutableStateOf(initialLabel) }
+    var text by remember { mutableStateOf(initialMinutes.toString()) }
+    val minutes = text.toIntOrNull()?.takeIf { it in 0..300 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("걷기 구간") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = label, onValueChange = { label = it.take(20) },
+                    label = { Text("이름 (예: 집 → 정류장, 역 → 회사)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { text = ((minutes ?: 0) - 1).coerceAtLeast(0).toString() }) { Text("−") }
+                    OutlinedTextField(
+                        value = text, onValueChange = { v -> text = v.filter { it.isDigit() }.take(3) },
+                        singleLine = true, suffix = { Text("분") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    )
+                    OutlinedButton(onClick = { text = ((minutes ?: 0) + 1).coerceAtMost(300).toString() }) { Text("+") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(label.trim(), minutes ?: 0) }, enabled = minutes != null) { Text("저장") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+// ======================= 시간 계획 =======================
+
+/**
+ * 출발 시각 기준 → 도착 예정, 또는 도착 목표 → 나가야 할 시각.
+ * 단계마다 시각을 보여주고, 눌러서 내 기록(분)을 입력합니다.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
+    val overrides = vm.legMinutes
+    val total = built.totalSeconds(overrides)
+    val byArrival = vm.planByArrival
+    val baseMinute = vm.planMinute
+    val now = LocalTime.now()
+    val start: LocalTime = if (byArrival) {
+        LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong()).minusSeconds(total.toLong())
+    } else if (baseMinute < 0) now else LocalTime.of(0, 0).plusMinutes(baseMinute.toLong())
+    val arrive = start.plusSeconds(total.toLong())
+    var picking by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<TimeItem?>(null) }
+    var editingWalkId by remember { mutableStateOf<Long?>(null) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(AppColors.Card, RoundedCornerShape(28.dp))
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("⏰ 시간 계획", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = !byArrival, onClick = { vm.setPlanMode(false) }, label = { Text("나가는 시각 기준") })
+            FilterChip(selected = byArrival, onClick = { vm.setPlanMode(true) }, label = { Text("도착 목표 기준") })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { picking = true }) {
+                Text(
+                    if (byArrival) "도착 목표 ${hhmm(LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong()))}"
+                    else if (baseMinute < 0) "출발: 지금 (${hhmm(now)})" else "출발 ${hhmm(start)}",
+                    fontSize = 16.sp,
+                )
+            }
+            if (!byArrival && baseMinute >= 0) {
+                TextButton(onClick = { vm.setPlanTime(-1) }) { Text("지금") }
+            }
+        }
+
+        // 결과 한 줄
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(AppColors.Accent.copy(alpha = 0.25f), RoundedCornerShape(16.dp))
+                .padding(14.dp),
+        ) {
+            if (byArrival) {
+                Text("🏠 ${hhmm(start)}에 집에서 나가세요", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                val left = java.time.Duration.between(now, start).toMinutes()
+                Text(
+                    "🏁 ${hhmm(arrive)} 도착 · 총 ${formatDuration(total)}" + if (left in 0..720) " · 지금부터 ${left}분 뒤" else "",
+                    fontSize = 14.sp, color = AppColors.TextSecondary,
+                )
+            } else {
+                Text("🏁 ${hhmm(arrive)} 도착 예정", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("🏠 ${hhmm(start)} 출발 · 총 ${formatDuration(total)}", fontSize = 14.sp, color = AppColors.TextSecondary)
+            }
+        }
+
+        // 단계별 시각
+        var t = start
+        built.items.forEach { item ->
+            val sec = built.itemSeconds(item, overrides)
+            val custom = item.kind != TimeItem.Kind.WALK && overrides[item.key] != null
+            val isRide = item.kind == TimeItem.Kind.RIDE
+            val icon = when (item.kind) {
+                TimeItem.Kind.WALK, TimeItem.Kind.TRANSFER -> "🚶"
+                TimeItem.Kind.WAIT -> "⏳"
+                TimeItem.Kind.RIDE -> if (item.isBus) "🚌" else "🚇"
+            }
+            val clock = hhmm(t)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (item.kind == TimeItem.Kind.WALK) editingWalkId = item.walkLegId else editing = item
+                    }
+                    .padding(vertical = if (isRide) 6.dp else 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(clock, fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(50.dp))
+                Text(icon, fontSize = if (isRide) 18.sp else 15.sp, modifier = Modifier.width(30.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        item.label, fontSize = if (isRide) 15.sp else 14.sp,
+                        fontWeight = if (isRide) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isRide || item.kind == TimeItem.Kind.WALK) AppColors.TextPrimary else AppColors.TextSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (isRide) Text(item.detail, fontSize = 12.sp, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    if (custom || item.kind == TimeItem.Kind.WALK) "${sec / 60}분" else formatDuration(sec),
+                    fontSize = if (isRide) 16.sp else 14.sp,
+                    fontWeight = if (isRide || custom) FontWeight.Bold else FontWeight.Normal,
+                    color = when {
+                        custom || item.kind == TimeItem.Kind.WALK -> Color(0xFFFFC947)
+                        isRide -> AppColors.TextPrimary
+                        else -> AppColors.TextSecondary
+                    },
+                )
+            }
+            t = t.plusSeconds(sec.toLong())
+        }
+        HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f))
+        Row {
+            Text(hhmm(arrive), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
+            Text("🏁 도착", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        Text("노란 숫자 = 내가 입력한 시간 · 나머지는 추정 (눌러서 입력)", fontSize = 11.sp, color = AppColors.TextSecondary)
+    }
+
+    if (picking) {
+        val init = when {
+            byArrival -> LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong())
+            baseMinute < 0 -> now
+            else -> start
+        }
+        val state = rememberTimePickerState(initialHour = init.hour, initialMinute = init.minute, is24Hour = false)
+        AlertDialog(
+            onDismissRequest = { picking = false },
+            title = { Text(if (byArrival) "도착 목표 시각" else "집에서 나가는 시각") },
+            text = { TimePicker(state = state) },
+            confirmButton = {
+                TextButton(onClick = { vm.setPlanTime(state.hour * 60 + state.minute); picking = false }) { Text("확인") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("취소") } },
+        )
+    }
+
+    editing?.let { item ->
+        LegTimeDialog(
+            title = item.label,
+            subtitle = item.detail,
+            estimateMinutes = (item.estimateSec + 59) / 60,
+            current = overrides[item.key],
+            onSave = { vm.setLegMinutes(item.key, it); editing = null },
+            onDismiss = { editing = null },
+        )
+    }
+    editingWalkId?.let { id ->
+        val w = vm.plan.legs.firstOrNull { it.id == id } as? PlanLeg.Walk
+        if (w != null) WalkDialog(
+            initialLabel = w.label, initialMinutes = w.minutes,
+            onSave = { label, min -> vm.updateWalk(id, label, min); editingWalkId = null },
+            onDismiss = { editingWalkId = null },
+        )
+    }
+}
+
+private fun hhmm(t: LocalTime): String = "%02d:%02d".format(t.hour, t.minute)

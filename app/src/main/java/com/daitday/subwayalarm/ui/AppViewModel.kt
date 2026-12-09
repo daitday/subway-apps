@@ -7,12 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.daitday.subwayalarm.data.BuiltPlan
 import com.daitday.subwayalarm.data.BusApi
 import com.daitday.subwayalarm.data.BusLeg
 import com.daitday.subwayalarm.data.BusRouteInfo
 import com.daitday.subwayalarm.data.BusStop
 import com.daitday.subwayalarm.data.Favorite
-import com.daitday.subwayalarm.data.Journey
+import com.daitday.subwayalarm.data.Plan
+import com.daitday.subwayalarm.data.PlanLeg
 import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.data.Route
 import com.daitday.subwayalarm.data.Station
@@ -28,8 +30,8 @@ enum class PickTarget { FROM, TO }
 
 sealed interface Screen {
     data object Main : Screen
-    /** [thenPickTo]: 출발역 선택 후 바로 도착역 선택으로 이어짐(경로 검색 흐름) */
-    data class Pick(val target: PickTarget, val thenPickTo: Boolean = false) : Screen
+    /** 지하철 구간의 역 고르기. 출발역을 고르면 이어서 도착역을 고릅니다. */
+    data class Pick(val target: PickTarget) : Screen
     data object Bus : Screen
 }
 
@@ -38,28 +40,169 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
 
     var screen by mutableStateOf<Screen>(Screen.Main)
-    var from by mutableStateOf<Station?>(null)
-        private set
-    var to by mutableStateOf<Station?>(null)
-        private set
-    var route by mutableStateOf<Route?>(null)
-        private set
     var message by mutableStateOf<String?>(null)
 
-    /** 지하철 다음에 탈 버스 구간 */
-    var busLeg by mutableStateOf(prefs.busLeg)
+    // ---------- 이동 계획 ----------
+
+    /** 사용자가 구성한 구간 목록 (걷기/버스/지하철) */
+    var plan by mutableStateOf(prefs.plan ?: migrateLegacy())
         private set
 
-    /** 지하철 타기 전에 탈 버스 구간 */
-    var busBefore by mutableStateOf(prefs.busBefore)
+    /** 계획으로 만든 경로 + 소요 시간 표 */
+    val built: BuiltPlan by derivedStateOf { plan.build(data) }
+
+    /** 추적에 쓰는 전체 경로 */
+    val journey: Route? get() = built.route
+
+    private fun migrateLegacy(): Plan {
+        val minutes = prefs.legMinutes()
+        return Plan.fromLegacy(
+            prefs.lastFrom, prefs.lastTo, prefs.busBefore, prefs.busLeg,
+            minutes.entries.firstOrNull { it.key.startsWith("home:") }?.value,
+            minutes.entries.firstOrNull { it.key.startsWith("end:") }?.value,
+        ).also { prefs.plan = it }
+    }
+
+    private fun updatePlan(legs: List<PlanLeg>) {
+        plan = Plan(legs)
+        prefs.plan = plan
+        built.problems.firstOrNull()?.let { message = it }
+    }
+
+    fun clearPlan() = updatePlan(emptyList())
+
+    fun removeLeg(id: Long) = updatePlan(plan.legs.filterNot { it.id == id })
+
+    fun moveLeg(id: Long, delta: Int) {
+        val list = plan.legs.toMutableList()
+        val i = list.indexOfFirst { it.id == id }
+        val j = i + delta
+        if (i < 0 || j !in list.indices) return
+        list.add(j, list.removeAt(i))
+        updatePlan(list)
+    }
+
+    fun addWalk(): Long {
+        val leg = PlanLeg.Walk(PlanLeg.newId(), if (plan.legs.isEmpty()) "집 → 정류장" else "걷기", 5)
+        updatePlan(plan.legs + leg)
+        return leg.id
+    }
+
+    fun updateWalk(id: Long, label: String, minutes: Int) =
+        updatePlan(plan.legs.map { if (it.id == id) PlanLeg.Walk(id, label, minutes) else it })
+
+    /** 출발·도착을 뒤집음 (퇴근길). 버스 구간은 반대 방향 정류장이 달라서 지웁니다. */
+    fun reversePlan() {
+        val hadBus = plan.legs.any { it is PlanLeg.Bus }
+        updatePlan(plan.legs.reversed().mapNotNull {
+            when (it) {
+                is PlanLeg.Subway -> PlanLeg.Subway(it.id, it.to, it.from)
+                is PlanLeg.Bus -> null
+                is PlanLeg.Walk -> it
+            }
+        })
+        if (hadBus) message = "방향을 바꿔서 버스 구간은 지웠어요. 반대 방향 버스를 다시 추가해 주세요"
+    }
+
+    // ---------- 지하철 구간 고르기 ----------
+
+    /** 고르는 중인 지하철 구간: null = 새로 추가 */
+    private var subwayEditLegId: Long? = null
+    /** 새 지하철 구간을 기존 첫 지하철 구간 대신 넣을지(경로 검색/최근 검색) */
+    private var subwayReplaceFirst = false
+    var pendingFrom by mutableStateOf<Station?>(null)
         private set
 
-    /** 지금 고르고 있는 버스가 지하철 전(true)인지 후(false)인지 */
-    var busPickBefore by mutableStateOf(false)
-        private set
+    /** 경로 검색 버튼: 첫 지하철 구간을 새로 고름 */
+    fun startSubwaySearch() {
+        subwayEditLegId = null; subwayReplaceFirst = true; pendingFrom = null
+        screen = Screen.Pick(PickTarget.FROM)
+    }
 
-    /** 지하철 + 버스를 합친 실제 추적 경로 */
-    val journey: Route? by derivedStateOf { Journey.build(route, busLeg, busBefore) }
+    /** + 지하철 버튼 */
+    fun startAddSubway() {
+        subwayEditLegId = null; subwayReplaceFirst = false; pendingFrom = null
+        screen = Screen.Pick(PickTarget.FROM)
+    }
+
+    fun startEditSubway(id: Long) {
+        subwayEditLegId = id; subwayReplaceFirst = false; pendingFrom = null
+        screen = Screen.Pick(PickTarget.FROM)
+    }
+
+    fun select(target: PickTarget, station: Station) {
+        if (target == PickTarget.FROM) {
+            pendingFrom = station
+            screen = Screen.Pick(PickTarget.TO)
+            return
+        }
+        val f = pendingFrom ?: return
+        if (f.id == station.id) { message = "출발역과 도착역이 같아요"; return }
+        if (data.findRoute(f, station) == null) { message = "경로를 찾을 수 없어요"; return }
+        setSubway(f.name, station.name)
+        recent = prefs.addRecent(f.name, station.name)
+        screen = Screen.Main
+    }
+
+    private fun setSubway(from: String, to: String) {
+        val editId = subwayEditLegId
+        val firstSubway = plan.legs.indexOfFirst { it is PlanLeg.Subway }
+        val legs = when {
+            editId != null -> plan.legs.map { if (it.id == editId) PlanLeg.Subway(editId, from, to) else it }
+            subwayReplaceFirst && firstSubway >= 0 ->
+                plan.legs.mapIndexed { i, l -> if (i == firstSubway) PlanLeg.Subway(l.id, from, to) else l }
+            else -> plan.legs + PlanLeg.Subway(PlanLeg.newId(), from, to)
+        }
+        subwayEditLegId = null
+        updatePlan(legs)
+    }
+
+    fun applyRecent(pair: Pair<String, String>) {
+        if (data.station(pair.first) == null || data.station(pair.second) == null) { message = "역 정보를 찾을 수 없어요"; return }
+        subwayEditLegId = null; subwayReplaceFirst = true
+        setSubway(pair.first, pair.second)
+        recent = prefs.addRecent(pair.first, pair.second)
+    }
+
+    // ---------- 버스 구간 ----------
+
+    /** 새 버스 구간을 넣을 위치, 또는 바꿀 구간 id */
+    private var busInsertIndex = 0
+    private var busEditLegId: Long? = null
+
+    fun openBusSearch(insertIndex: Int = plan.legs.size, editLegId: Long? = null) {
+        busInsertIndex = insertIndex
+        busEditLegId = editLegId
+        busRoute = null; busStops = emptyList(); busBoardIndex = null; busAlightIndex = null; busError = null
+        screen = Screen.Bus
+    }
+
+    /** 정류장 목록에서 🚇 '근처' 표시의 기준 역: 버스 바로 앞 지하철의 도착역, 없으면 바로 뒤 지하철의 출발역 */
+    val busAnchor: Station?
+        get() {
+            val legs = plan.legs
+            val pos = busEditLegId?.let { id -> legs.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: busInsertIndex
+            for (i in (pos - 1) downTo 0) {
+                val l = legs.getOrNull(i)
+                if (l is PlanLeg.Subway) return data.station(l.to)
+                if (l is PlanLeg.Bus) break
+            }
+            val startAfter = if (busEditLegId != null) pos + 1 else pos
+            for (i in startAfter until legs.size) {
+                val l = legs[i]
+                if (l is PlanLeg.Subway) return data.station(l.from)
+                if (l is PlanLeg.Bus) break
+            }
+            return null
+        }
+
+    /** 버스 화면 제목 등에 쓰는 표시: 지하철 타기 전 버스인지 */
+    val busPickBefore: Boolean
+        get() {
+            val legs = plan.legs
+            val pos = busEditLegId?.let { id -> legs.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: busInsertIndex
+            return legs.drop(pos).any { it is PlanLeg.Subway } && legs.take(pos).none { it is PlanLeg.Subway }
+        }
 
     var apiKey by mutableStateOf(prefs.apiKey)
         private set
@@ -68,7 +211,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val busKeys get() = BusApi.Keys(apiKey, apiKeyGyeonggi)
     val hasBusKey: Boolean get() = !busKeys.isEmpty
 
-    // ---- 버스 검색 화면 상태 ----
+    fun saveApiKeys(seoul: String, gyeonggi: String) {
+        apiKey = seoul.trim(); prefs.apiKey = apiKey
+        apiKeyGyeonggi = gyeonggi.trim(); prefs.apiKeyGyeonggi = apiKeyGyeonggi
+    }
+
     var busQuery by mutableStateOf("")
     var busResults by mutableStateOf<List<BusRouteInfo>>(emptyList())
         private set
@@ -85,142 +232,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var busAlightIndex by mutableStateOf<Int?>(null)
         private set
     private var busJob: Job? = null
-
-    var soundEnabled by mutableStateOf(prefs.soundEnabled)
-
-        private set
-    var recent by mutableStateOf(prefs.recent())
-        private set
-
-    var alertTwoBefore by mutableStateOf(prefs.alertTwoBefore)
-
-        private set
-    var alertOneBefore by mutableStateOf(prefs.alertOneBefore)
-        private set
-    var alertTransfer by mutableStateOf(prefs.alertTransfer)
-        private set
-    var estimateWhenNoGps by mutableStateOf(prefs.estimateWhenNoGps)
-        private set
-    var secondsPerStation by mutableStateOf(prefs.secondsPerStation)
-        private set
-
-    var favorites by mutableStateOf(prefs.favorites())
-        private set
-
-    /** 직접 입력한 구간별 소요 시간(분) */
-    var legMinutes by mutableStateOf(prefs.legMinutes())
-        private set
-
-    /** [minutes]가 null이면 추정값으로 되돌림 */
-    fun setLegMinutes(key: String, minutes: Int?) {
-        legMinutes = if (minutes == null) legMinutes - key else legMinutes + (key to minutes)
-        prefs.saveLegMinutes(legMinutes)
-    }
-
-    /** 즐겨찾기 알림을 눌러 앱이 열렸을 때 자동으로 추적을 시작할 즐겨찾기 id */
-    var pendingAutoStart by mutableStateOf<Long?>(null)
-
-    /** 주변 역 검색 결과 (역, 거리 m) */
-    var nearby by mutableStateOf<List<Pair<Station, Double>>>(emptyList())
-
-    val tracking = TrackingState.state
-
-    init {
-        from = prefs.lastFrom?.let { data.station(it) }
-        to = prefs.lastTo?.let { data.station(it) }
-        recomputeRoute(saveRecent = false)
-    }
-
-    /** [partial]: 경로 검색 흐름의 중간(출발역만 고른 상태)이면 기록/안내 메시지를 남기지 않음 */
-    fun select(target: PickTarget, station: Station, partial: Boolean = false) {
-        when (target) {
-            PickTarget.FROM -> from = station
-            PickTarget.TO -> to = station
-        }
-        recomputeRoute(saveRecent = !partial, quiet = partial)
-    }
-
-    fun applyRecent(pair: Pair<String, String>) {
-        val f = data.station(pair.first)
-        val t = data.station(pair.second)
-        if (f == null || t == null) { message = "역 정보를 찾을 수 없어요"; return }
-        from = f; to = t
-        recomputeRoute(saveRecent = true)
-    }
-
-    fun favoriteForCurrent(): Favorite? =
-        favorites.find {
-            it.from == (from?.name ?: "") && it.to == (to?.name ?: "") &&
-                ((it.bus == null && busLeg == null) || (it.bus != null && it.bus.sameAs(busLeg))) &&
-                ((it.busBefore == null && busBefore == null) || (it.busBefore != null && it.busBefore.sameAs(busBefore)))
-        }
-
-    fun newFavoriteForCurrent(): Favorite? {
-        if (journey == null) return null
-        return Favorite(System.currentTimeMillis(), "", from?.name ?: "", to?.name ?: "", bus = busLeg, busBefore = busBefore)
-    }
-
-    fun saveFavorite(fav: Favorite) {
-        val exists = favorites.any { it.id == fav.id }
-        val list = if (exists) favorites.map { if (it.id == fav.id) fav else it } else favorites + fav
-        favorites = list
-        prefs.saveFavorites(list)
-        ReminderScheduler.schedule(getApplication<Application>(), fav)
-    }
-
-    fun deleteFavorite(id: Long) {
-        favorites = favorites.filterNot { it.id == id }
-        prefs.saveFavorites(favorites)
-        ReminderScheduler.cancel(getApplication<Application>(), id)
-    }
-
-    /** @return 경로를 불러왔으면 true */
-    fun applyFavorite(fav: Favorite): Boolean {
-        if (fav.from.isNotEmpty()) {
-            applyRecent(fav.from to fav.to)
-            if (route == null || from?.name != fav.from || to?.name != fav.to) return false
-        } else {
-            from = null; to = null
-            recomputeRoute(saveRecent = false, quiet = true)
-        }
-        setBus(fav.bus)
-        updateBusBefore(fav.busBefore)
-        return journey != null
-    }
-
-    private fun setBus(leg: BusLeg?) {
-        busLeg = leg
-        prefs.busLeg = leg
-    }
-
-    private fun updateBusBefore(leg: BusLeg?) {
-        busBefore = leg
-        prefs.busBefore = leg
-    }
-
-    fun removeBusLeg() = setBus(null)
-    fun removeBusBefore() = updateBusBefore(null)
-
-    /** 버스 정류장 목록에서 '근처' 표시 기준이 되는 지하철역 (전: 출발역, 후: 도착역) */
-    val busAnchor: Station? get() = if (busPickBefore) from else to
-
-    fun clearSubway() {
-        from = null; to = null
-        recomputeRoute(saveRecent = false, quiet = true)
-    }
-
-    fun saveApiKeys(seoul: String, gyeonggi: String) {
-        apiKey = seoul.trim(); prefs.apiKey = apiKey
-        apiKeyGyeonggi = gyeonggi.trim(); prefs.apiKeyGyeonggi = apiKeyGyeonggi
-    }
-
-    // ---- 버스 검색 ----
-
-    fun openBusSearch(before: Boolean) {
-        busPickBefore = before
-        busRoute = null; busStops = emptyList(); busBoardIndex = null; busError = null
-        screen = Screen.Bus
-    }
 
     fun searchBus() {
         val q = busQuery.trim()
@@ -291,40 +302,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val r = busRoute ?: return
         val stops = selectedBusStops() ?: return
         val leg = BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, stops)
-        if (busPickBefore) updateBusBefore(leg) else setBus(leg)
+        val editId = busEditLegId
+        updatePlan(
+            if (editId != null) plan.legs.map { if (it.id == editId) PlanLeg.Bus(editId, leg) else it }
+            else plan.legs.toMutableList().apply { add(busInsertIndex.coerceIn(0, size), PlanLeg.Bus(PlanLeg.newId(), leg)) }
+        )
         screen = Screen.Main
         closeBusRoute()
     }
 
     fun resetBusBoard() { busBoardIndex = null; busAlightIndex = null }
 
+    // ---------- 시간 계획 ----------
+
+    /** true = 도착 목표 시각 기준으로 나갈 시각 계산, false = 출발 시각 기준으로 도착 시각 계산 */
+    var planByArrival by mutableStateOf(prefs.planByArrival)
+        private set
+    /** 기준 시각(하루 중 분), -1 = 지금 */
+    var planMinute by mutableStateOf(prefs.planMinuteOfDay)
+        private set
+
+    fun setPlanMode(byArrival: Boolean) {
+        planByArrival = byArrival; prefs.planByArrival = byArrival
+        if (byArrival && planMinute < 0) setPlanTime(9 * 60)
+    }
+
+    fun setPlanTime(minuteOfDay: Int) {
+        planMinute = minuteOfDay; prefs.planMinuteOfDay = minuteOfDay
+    }
+
+    /** 직접 입력한 단계별 소요 시간(분) */
+    var legMinutes by mutableStateOf(prefs.legMinutes())
+        private set
+
+    /** [minutes]가 null이면 추정값으로 되돌림 */
+    fun setLegMinutes(key: String, minutes: Int?) {
+        legMinutes = if (minutes == null) legMinutes - key else legMinutes + (key to minutes)
+        prefs.saveLegMinutes(legMinutes)
+    }
+
+    // ---------- 설정 ----------
+
+    var soundEnabled by mutableStateOf(prefs.soundEnabled)
+        private set
+    var recent by mutableStateOf(prefs.recent())
+        private set
+    var alertTwoBefore by mutableStateOf(prefs.alertTwoBefore)
+        private set
+    var alertOneBefore by mutableStateOf(prefs.alertOneBefore)
+        private set
+    var alertTransfer by mutableStateOf(prefs.alertTransfer)
+        private set
+    var estimateWhenNoGps by mutableStateOf(prefs.estimateWhenNoGps)
+        private set
+    var secondsPerStation by mutableStateOf(prefs.secondsPerStation)
+        private set
 
     fun clearRecent() {
         prefs.clearRecent(); recent = emptyList()
-    }
-
-    fun swap() {
-        if (busLeg != null || busBefore != null) {
-            // 방향이 바뀌면 버스 구간은 맞지 않으므로 지웁니다.
-            setBus(null); updateBusBefore(null)
-            message = "방향을 바꿔서 버스 구간은 지웠어요"
-        }
-        val f = from
-        from = to; to = f
-        recomputeRoute(saveRecent = true)
-    }
-
-    private fun recomputeRoute(saveRecent: Boolean, quiet: Boolean = false) {
-        prefs.lastFrom = from?.name
-        prefs.lastTo = to?.name
-        val f = from; val t = to
-        route = if (f != null && t != null) {
-            if (f.id == t.id) { if (!quiet) message = "출발역과 도착역이 같아요"; null }
-            else data.findRoute(f, t).also {
-                if (it == null) { if (!quiet) message = "경로를 찾을 수 없어요" }
-                else if (saveRecent) recent = prefs.addRecent(f.name, t.name)
-            }
-        } else null
     }
 
     fun toggleSound() {
@@ -340,9 +375,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         secondsPerStation = secPerStation; prefs.secondsPerStation = secPerStation
     }
 
+    // ---------- 즐겨찾기 ----------
+
+    var favorites by mutableStateOf(prefs.favorites())
+        private set
+
+    /** 즐겨찾기 알림을 눌러 앱이 열렸을 때 자동으로 추적을 시작할 즐겨찾기 id */
+    var pendingAutoStart by mutableStateOf<Long?>(null)
+
+    fun favoriteForCurrent(): Favorite? {
+        val sig = plan.signature()
+        return favorites.find { it.effectivePlan().signature() == sig }
+    }
+
+    fun newFavoriteForCurrent(): Favorite? {
+        if (journey == null) return null
+        return Favorite(System.currentTimeMillis(), "", "", "", plan = plan)
+    }
+
+    fun saveFavorite(fav: Favorite) {
+        val exists = favorites.any { it.id == fav.id }
+        val list = if (exists) favorites.map { if (it.id == fav.id) fav else it } else favorites + fav
+        favorites = list
+        prefs.saveFavorites(list)
+        ReminderScheduler.schedule(getApplication<Application>(), fav)
+    }
+
+    fun deleteFavorite(id: Long) {
+        favorites = favorites.filterNot { it.id == id }
+        prefs.saveFavorites(favorites)
+        ReminderScheduler.cancel(getApplication<Application>(), id)
+    }
+
+    /** @return 경로를 불러왔으면 true */
+    fun applyFavorite(fav: Favorite): Boolean {
+        updatePlan(fav.effectivePlan().legs)
+        return journey != null
+    }
+
+    // ---------- 추적 ----------
+
+    /** 주변 역 검색 결과 (역, 거리 m) */
+    var nearby by mutableStateOf<List<Pair<Station, Double>>>(emptyList())
+
+    val tracking = TrackingState.state
+
     fun startTracking() {
-        val r = journey ?: return
-        TrackingService.start(getApplication<Application>(), r)
+        if (journey == null) { message = "탈 구간(버스·지하철)을 먼저 추가해 주세요"; return }
+        TrackingService.start(getApplication<Application>(), plan)
     }
 
     fun stopTracking() {

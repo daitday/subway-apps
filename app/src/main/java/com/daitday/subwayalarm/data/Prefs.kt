@@ -86,6 +86,21 @@ class Prefs(context: Context) {
         sp.edit().putString("legMinutes", org.json.JSONObject(map as Map<*, *>).toString()).apply()
     }
 
+    /** 현재 이동 계획 (null이면 예전 설정에서 이전) */
+    var plan: Plan?
+        get() = Plan.fromJson(sp.getString("plan", null))
+        set(v) = sp.edit().putString("plan", v?.toJson()?.toString()).apply()
+
+    /** 시간 계획: true = 도착 목표 시각 기준, false = 출발 시각 기준 */
+    var planByArrival: Boolean
+        get() = sp.getBoolean("planByArrival", false)
+        set(v) = sp.edit().putBoolean("planByArrival", v).apply()
+
+    /** 시간 계획 기준 시각(하루 중 분). -1 = 지금 */
+    var planMinuteOfDay: Int
+        get() = sp.getInt("planMinute", -1)
+        set(v) = sp.edit().putInt("planMinute", v).apply()
+
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
 
     fun saveFavorites(list: List<Favorite>) {

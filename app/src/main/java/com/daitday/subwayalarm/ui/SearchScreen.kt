@@ -57,7 +57,7 @@ fun SearchScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
             Text(
-                if (target == PickTarget.FROM) "출발역 선택" else "도착역(종착) 선택",
+                if (target == PickTarget.FROM) "지하철 탈 역 선택" else "${vm.pendingFrom?.name ?: ""} → 내릴 역 선택",
                 fontSize = 22.sp, fontWeight = FontWeight.Bold,
             )
         }

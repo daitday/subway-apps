@@ -60,6 +60,7 @@ object Journey {
                     .put("bus", s.station.isBus)
                     .put("line", lineJson(s.line))
                     .put("from", s.transferFrom?.let { lineJson(it) } ?: JSONObject.NULL)
+                    .put("walk", s.walkBefore)
             )
         }
     }.toString()
@@ -73,6 +74,7 @@ object Journey {
                 station = Station(o.getInt("id"), o.getString("name"), o.getDouble("lat"), o.getDouble("lon"), listOf(line.id), o.optBoolean("bus")),
                 line = line,
                 transferFrom = o.optJSONObject("from")?.let { lineFrom(it) },
+                walkBefore = o.optBoolean("walk", false),
             )
         }
         if (stops.size < 2) null else Route(stops)

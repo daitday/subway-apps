@@ -16,7 +16,9 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.data.Route
-import com.daitday.subwayalarm.data.Journey
+import com.daitday.subwayalarm.data.BuiltPlan
+import com.daitday.subwayalarm.data.Plan
+import com.daitday.subwayalarm.data.SubwayData
 import com.daitday.subwayalarm.data.formatDuration
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -45,6 +47,7 @@ class TrackingService : Service() {
     private lateinit var prefs: Prefs
 
     private var route: Route? = null
+    private var built: BuiltPlan? = null
     private var tracker: StationTracker? = null
     private val firedAlerts = HashSet<String>()
 
@@ -83,7 +86,9 @@ class TrackingService : Service() {
     }
 
     private fun startTracking(intent: Intent) {
-        val r = Journey.decode(intent.getStringExtra(EXTRA_ROUTE))
+        val plan = Plan.fromJson(intent.getStringExtra(EXTRA_PLAN))
+        val b = plan?.build(SubwayData.get(this))
+        val r = b?.route
         if (r == null || !hasLocationPermission()) {
             stopSelfSafely()
             return
@@ -98,6 +103,7 @@ class TrackingService : Service() {
 
         fused.removeLocationUpdates(callback)
         route = r
+        built = b
         tracker = StationTracker(r, prefs.estimateWhenNoGps, prefs.secondsPerStation, SystemClock.elapsedRealtime())
         firedAlerts.clear()
         AlarmPlayer.stop(this)
@@ -144,7 +150,7 @@ class TrackingService : Service() {
 
         // 추적 알림 갱신
         val text = if (remaining == 0) "도착: ${r.to.name}"
-        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(r.estimateSeconds(idx, prefs.legMinutes()))} 남음"
+        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(built?.remainingSeconds(idx, prefs.legMinutes()) ?: r.estimateSeconds(idx, prefs.legMinutes()))} 남음"
         NotificationManagerCompat.from(this).let { nm ->
             if (Notifications.canPost(this)) {
                 try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text)) } catch (_: SecurityException) {}
@@ -194,7 +200,7 @@ class TrackingService : Service() {
             if (next < r.stops.lastIndex) {
                 val stop = r.stops[next]
                 val from = stop.transferFrom
-                if (from != null && !stop.station.isBus && !from.id.startsWith("bus:") && firedAlerts.add("transfer-$next")) {
+                if (from != null && !stop.station.isBus && !stop.walkBefore && !from.id.startsWith("bus:") && firedAlerts.add("transfer-$next")) {
                     Notifications.alert(
                         this, "다음 역 ${stop.station.name}에서 환승",
                         "${from.name} → ${stop.line.name}으로 갈아타세요", arrival = false,
@@ -210,6 +216,7 @@ class TrackingService : Service() {
         tickJob?.cancel()
         tracker = null
         route = null
+        built = null
         TrackingState.update { it.copy(active = false, arrived = true) }
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -220,6 +227,7 @@ class TrackingService : Service() {
         tickJob?.cancel()
         tracker = null
         route = null
+        built = null
         AlarmPlayer.stop(this)
         TrackingState.update { TrackingSnapshot() }
         stopSelfSafely()
@@ -244,15 +252,15 @@ class TrackingService : Service() {
     companion object {
         const val ACTION_START = "com.daitday.subwayalarm.START"
         const val ACTION_STOP = "com.daitday.subwayalarm.STOP"
-        private const val EXTRA_ROUTE = "route"
+        private const val EXTRA_PLAN = "plan"
         private const val LOCATION_INTERVAL_MS = 5_000L
         private const val LOCATION_MIN_INTERVAL_MS = 2_000L
         private const val TICK_MS = 10_000L
 
-        fun start(context: Context, route: Route) {
+        fun start(context: Context, plan: Plan) {
             val intent = Intent(context, TrackingService::class.java)
                 .setAction(ACTION_START)
-                .putExtra(EXTRA_ROUTE, Journey.encode(route))
+                .putExtra(EXTRA_PLAN, plan.toJson().toString())
             ContextCompat.startForegroundService(context, intent)
         }
 

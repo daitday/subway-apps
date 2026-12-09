@@ -81,11 +81,10 @@ fun MainScreen(
     onShowInfo: () -> Unit,
     onEditFavorite: (Favorite?) -> Unit,
     onStartFavorite: (Favorite) -> Unit,
-    onAddBus: (before: Boolean) -> Unit,
+    onAddBus: (insertIndex: Int, editLegId: Long?) -> Unit,
 ) {
-    val route = vm.route
-    val journey = vm.journey
-    val busLeg = vm.busLeg
+    val built = vm.built
+    val journey = built.route
     val trackingThisRoute = journey != null && tracking.stationNames == journey.stops.map { it.station.name }
     val isActive = tracking.active && trackingThisRoute
     val currentIndex = if (trackingThisRoute && (tracking.active || tracking.arrived)) tracking.currentIndex else null
@@ -99,9 +98,7 @@ fun MainScreen(
         Header(onShowSettings, onShowInfo)
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) {
-                vm.screen = Screen.Pick(PickTarget.FROM, thenPickTo = true)
-            }
+            PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
             PillButton("최근 검색", Icons.Default.History, Modifier.weight(1f), onClick = onShowRecent)
         }
 
@@ -113,35 +110,28 @@ fun MainScreen(
             onEdit = { onEditFavorite(it) },
         )
 
+        // ---- 내 경로 (구간 구성) ----
         Column(
             Modifier
                 .fillMaxWidth()
                 .background(AppColors.Card, RoundedCornerShape(28.dp))
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("🗺 내 경로", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 if (journey != null) {
-                    Row(
-                        Modifier
-                            .border(BorderStroke(1.5.dp, AppColors.Outline), RoundedCornerShape(50))
-                            .background(AppColors.Button.copy(alpha = 0.5f), RoundedCornerShape(50))
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(if (route != null) Icons.Default.DirectionsSubway else Icons.Default.DirectionsBus, null, Modifier.size(20.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            buildString {
-                                append("환승 ${journey.transfers}회")
-                                if (journey.subwayHops > 0) append(", ${journey.subwayHops}역")
-                                if (journey.busHops > 0) append(" + 버스 ${journey.busHops}")
-                            },
-                            fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        buildString {
+                            append("환승 ${journey.transfers}회")
+                            if (journey.subwayHops > 0) append(" · ${journey.subwayHops}역")
+                            if (journey.busHops > 0) append(" · 버스 ${journey.busHops}")
+                        },
+                        fontSize = 13.sp, color = AppColors.TextSecondary, maxLines = 1,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else Spacer(Modifier.weight(1f))
                 if (journey != null) {
                     val fav = vm.favoriteForCurrent()
                     IconButton(onClick = { onEditFavorite(fav) }) {
@@ -149,7 +139,7 @@ fun MainScreen(
                             if (fav != null) Icons.Default.Star else Icons.Default.StarBorder,
                             contentDescription = if (fav != null) "즐겨찾기 편집" else "즐겨찾기 추가",
                             tint = if (fav != null) Color(0xFFFFC947) else AppColors.Lavender,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(26.dp),
                         )
                     }
                 }
@@ -157,68 +147,31 @@ fun MainScreen(
                     Icon(
                         if (vm.soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
                         contentDescription = if (vm.soundEnabled) "소리 켜짐" else "소리 꺼짐(진동만)",
-                        tint = AppColors.Lavender, modifier = Modifier.size(28.dp),
+                        tint = AppColors.Lavender, modifier = Modifier.size(26.dp),
                     )
                 }
-                IconButton(onClick = vm::swap, enabled = !isActive) {
-                    Icon(Icons.Default.SwapVert, "출발/도착 바꾸기", tint = AppColors.Lavender, modifier = Modifier.size(28.dp))
+                IconButton(onClick = vm::reversePlan, enabled = !isActive && vm.plan.legs.isNotEmpty()) {
+                    Icon(Icons.Default.SwapVert, "방향 뒤집기(퇴근길)", tint = AppColors.Lavender, modifier = Modifier.size(26.dp))
                 }
             }
 
-            // 지하철 타기 전에 탈 버스
-            val busBefore = vm.busBefore
-            if (busBefore != null) {
-                BusLegRow(busBefore, isActive, onClick = { onAddBus(true) }, onRemove = vm::removeBusBefore)
-            } else if (!isActive && route != null) {
-                AddBusButton("+ 지하철 타기 전 버스") { onAddBus(true) }
-            }
-
-            val fromLine = route?.stops?.first()?.line ?: vm.from?.let { vm.data.linesOf(it).firstOrNull() }
-            val toLine = route?.let { it.segmentLine(it.stops.lastIndex - 1) } ?: vm.to?.let { vm.data.linesOf(it).firstOrNull() }
-            StationField(
-                label = "출발",
-                station = vm.from,
-                line = fromLine,
-                suffix = route?.let { " (${it.firstDirection().name} 방향)" },
-                enabled = !isActive,
-            ) { vm.screen = Screen.Pick(PickTarget.FROM) }
-
-            if (route != null) {
-                Row(Modifier.padding(start = 96.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.ArrowDownward, null, tint = AppColors.TextSecondary)
-                    Spacer(Modifier.width(6.dp))
-                    Text("${route.stationCount}역", color = AppColors.TextSecondary, fontSize = 17.sp)
-                }
-            }
-
-            StationField(label = "종착", station = vm.to, line = toLine, suffix = null, enabled = !isActive) {
-                vm.screen = Screen.Pick(PickTarget.TO)
-            }
-
-            // 지하철에서 내린 뒤 탈 버스
-            if (busLeg != null) {
-                BusLegRow(busLeg, isActive, onClick = { onAddBus(false) }, onRemove = vm::removeBusLeg)
-            } else if (!isActive) {
-                AddBusButton(if (route != null) "+ 지하철 내린 뒤 탈 버스" else "+ 버스만 타는 경로 만들기") { onAddBus(false) }
-            }
+            PlanLegList(vm, editable = !isActive, onAddBus = onAddBus)
 
             if (journey != null) {
                 if (currentIndex != null) {
                     TrackingStatus(
                         journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking,
-                        journey.estimateSeconds(currentIndex, vm.legMinutes),
+                        built.remainingSeconds(currentIndex, vm.legMinutes),
                     )
-                } else {
-                    TimeBreakdown(journey, vm.legMinutes, enabled = !isActive, onSave = vm::setLegMinutes)
                 }
                 Spacer(Modifier.height(4.dp))
                 RouteDiagram(journey, currentIndex)
-            } else {
-                Text(
-                    "‘경로 검색’에서 출발역과 종착역을 고르면\n경로와 남은 역 수를 보여드려요.",
-                    color = AppColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(vertical = 24.dp),
-                )
             }
+        }
+
+        // ---- 시간 계획 ----
+        if (journey != null && currentIndex == null) {
+            TimePlanner(vm, built)
         }
 
         when {
@@ -484,7 +437,7 @@ private fun TimeBreakdown(
 }
 
 @Composable
-private fun LegTimeDialog(
+internal fun LegTimeDialog(
     title: String,
     subtitle: String,
     estimateMinutes: Int,
