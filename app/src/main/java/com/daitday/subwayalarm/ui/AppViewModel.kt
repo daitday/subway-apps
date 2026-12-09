@@ -38,6 +38,8 @@ sealed interface Screen {
     /** 저장한 경로·즐겨찾기·최근 검색 목록 */
     data object Saved : Screen
     data object About : Screen
+    /** 기상·출발 알람, 아침 준비, 여유 시간 */
+    data object Alarm : Screen
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -352,7 +354,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var departRepeat by mutableStateOf(prefs.departRepeat)
         private set
 
-    fun setDepartAlarm(on: Boolean) { departAlarmOn = on; prefs.departAlarmOn = on; rescheduleDeparture() }
+    fun setDepartAlarm(on: Boolean) {
+        departAlarmOn = on; prefs.departAlarmOn = on
+        // 알람은 '도착 목표 기준' 계획으로 계산
+        if (on && !planByArrival) setPlanMode(true) else rescheduleDeparture()
+    }
     fun setPrep(min: Int) { prepMinutes = min; prefs.prepMinutes = min; rescheduleDeparture() }
 
     // ---- 아침 준비 루틴 / 기상 알람 ----
@@ -386,10 +392,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (i < 0 || j !in list.indices) return
         list.add(j, list.removeAt(i)); saveRoutine(list)
     }
+    /** 기상 알람은 출발 알림과 따로 켜고 끌 수 있음 */
     fun setWakeAlarm(on: Boolean) {
         wakeAlarmOn = on; prefs.wakeAlarmOn = on
-        // 기상 알람은 출발 알림과 함께 동작
-        if (on && !departAlarmOn) setDepartAlarm(true) else rescheduleDeparture()
+        if (on && !planByArrival) setPlanMode(true) else rescheduleDeparture()
+    }
+
+    /** 다음에 울릴 첫 알람 (기상 또는 출발) */
+    fun nextAlarmText(): String? {
+        val leave = DepartureAlarm.nextLeave(prefs) ?: return null
+        if (!wakeAlarmOn && !departAlarmOn) return null
+        val at = if (wakeAlarmOn) leave.minusMinutes(routineMinutes.toLong()) else leave.minusMinutes(5)
+        val today = java.time.LocalDate.now()
+        val day = when (at.toLocalDate()) { today -> "오늘"; today.plusDays(1) -> "내일"; else -> "${at.monthValue}/${at.dayOfMonth}" }
+        return "%s %02d:%02d %s".format(day, at.hour, at.minute, if (wakeAlarmOn) "기상" else "출발 5분 전")
+    }
+
+    /** 알람 한 줄 요약: "⏰ 07:20 기상 · 🏠 08:05 출발 · 📍 09:00 (평일)" */
+    fun alarmSummary(): String {
+        val targetMin = if (planByArrival && planMinute >= 0) planMinute else 9 * 60
+        val target = java.time.LocalTime.of(0, 0).plusMinutes(targetMin.toLong())
+        val leave = target.minusSeconds(built.totalSeconds(legMinutes).toLong()).minusMinutes(bufferMinutes.toLong())
+        val wake = leave.minusMinutes(routineMinutes.toLong())
+        val rep = when (departRepeat) { 0 -> "한 번"; 1 -> "평일"; else -> "매일" }
+        fun f(t: java.time.LocalTime) = "%02d:%02d".format(t.hour, t.minute)
+        return buildString {
+            if (wakeAlarmOn || !departAlarmOn) append("⏰ ${f(wake)} 기상 · ")
+            append("🏠 ${f(leave)} 출발 · 📍 ${f(target)}")
+            if (wakeAlarmOn || departAlarmOn) append(" ($rep)")
+        }
     }
     fun setRepeat(r: Int) { departRepeat = r; prefs.departRepeat = r; rescheduleDeparture() }
 
@@ -401,6 +432,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         DepartureAlarm.schedule(getApplication<Application>())
         // 한 번만 알림이 이미 울려서 꺼졌을 수 있으니 화면 상태도 맞춤
         departAlarmOn = prefs.departAlarmOn
+        wakeAlarmOn = prefs.wakeAlarmOn
     }
 
     /** 다음 '나갈 시각' 표시용 */

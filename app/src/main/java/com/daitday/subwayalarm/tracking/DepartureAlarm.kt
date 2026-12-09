@@ -24,6 +24,8 @@ object DepartureAlarm {
     const val STAGE_SOON = 1
     const val STAGE_LEAVE = 2
     const val STAGE_WAKE = 3
+    /** 화면에 안 보이는 단계: 출발 알림이 꺼져 있을 때 다음 날 알람을 다시 예약 */
+    const val STAGE_RESCHEDULE = 4
     /** 준비 루틴 단계 i 시작 = STAGE_STEP_BASE + i */
     const val STAGE_STEP_BASE = 20
     private const val MAX_STEPS = 10
@@ -42,7 +44,7 @@ object DepartureAlarm {
 
     fun cancel(context: Context) {
         val am = context.getSystemService(AlarmManager::class.java)
-        val stages = (STAGE_PREP..STAGE_WAKE) + (STAGE_STEP_BASE until STAGE_STEP_BASE + MAX_STEPS)
+        val stages = (STAGE_PREP..STAGE_RESCHEDULE) + (STAGE_STEP_BASE until STAGE_STEP_BASE + MAX_STEPS)
         for (stage in stages) {
             pi(context, stage, 0, PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it); it.cancel() }
         }
@@ -66,7 +68,8 @@ object DepartureAlarm {
     fun schedule(context: Context) {
         cancel(context)
         val prefs = Prefs(context)
-        if (!prefs.departAlarmOn || !prefs.planByArrival) return
+        // 기상 알람과 출발 알림은 따로 켤 수 있음
+        if ((!prefs.departAlarmOn && !prefs.wakeAlarmOn) || !prefs.planByArrival) return
         val leave = nextLeave(prefs) ?: return
         val now = LocalDateTime.now()
         val leaveMs = leave.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -82,11 +85,15 @@ object DepartureAlarm {
                     if (i > 0) add(STAGE_STEP_BASE + i to t)
                     t = t.plusMinutes(item.minutes.toLong())
                 }
-            } else if (routineMin > 0) {
+            } else if (routineMin > 0 && prefs.departAlarmOn) {
                 add(STAGE_PREP to wakeAt)   // 준비 시작 (부드러운 알림)
             }
-            add(STAGE_SOON to leave.minusMinutes(5))
-            add(STAGE_LEAVE to leave)
+            if (prefs.departAlarmOn) {
+                add(STAGE_SOON to leave.minusMinutes(5))
+                add(STAGE_LEAVE to leave)
+            } else {
+                add(STAGE_RESCHEDULE to leave)   // 다음 회차 예약용 (알림 없음)
+            }
         }
         val am = context.getSystemService(AlarmManager::class.java)
         for ((stage, time) in stages) {
@@ -119,6 +126,10 @@ object DepartureAlarm {
 
     internal fun onFire(context: Context, stage: Int, leaveAt: Long) {
         val prefs = Prefs(context)
+        if (stage == STAGE_RESCHEDULE) {
+            if (prefs.departRepeat == 0) { prefs.wakeAlarmOn = false; prefs.departAlarmOn = false } else schedule(context)
+            return
+        }
         val leave = java.time.Instant.ofEpochMilli(leaveAt).atZone(ZoneId.systemDefault()).toLocalTime()
         val clock = "%02d:%02d".format(leave.hour, leave.minute)
         val target = prefs.planMinuteOfDay.let { "%02d:%02d".format(it / 60, it % 60) }
@@ -184,7 +195,7 @@ object DepartureAlarm {
         if (stage == STAGE_LEAVE) {
             AlarmPlayer.arrival(context, prefs.soundEnabled)
             // 다음 회차 예약 (한 번만이면 끔)
-            if (prefs.departRepeat == 0) prefs.departAlarmOn = false else schedule(context)
+            if (prefs.departRepeat == 0) { prefs.departAlarmOn = false; prefs.wakeAlarmOn = false } else schedule(context)
         } else {
             AlarmPlayer.short(context, prefs.soundEnabled)
         }

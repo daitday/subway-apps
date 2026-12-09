@@ -264,6 +264,10 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                 onEdit = { fav -> editingFavorite = fav to false },
             )
         }
+        is Screen.Alarm -> {
+            BackHandler { vm.screen = Screen.Main }
+            AlarmScreen(vm, onBack = { vm.screen = Screen.Main })
+        }
         is Screen.Help -> {
             BackHandler { vm.screen = Screen.Main }
             HelpScreen(onBack = { vm.screen = Screen.Main })

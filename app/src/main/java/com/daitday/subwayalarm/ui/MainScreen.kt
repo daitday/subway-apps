@@ -101,12 +101,15 @@ fun MainScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Header(onShowSettings, onShowInfo, onShowHelp)
+        Header(onShowSettings, onShowInfo, onShowHelp) { vm.screen = Screen.Alarm }
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
             PillButton("저장 목록", Icons.Default.Bookmarks, Modifier.weight(1f), onClick = onShowSaved)
         }
+
+        // 기상·출발 알람: 항상 보이는 카드
+        if (!tracking.active) AlarmCard(vm) { vm.screen = Screen.Alarm }
 
         FavoritesSection(
             favorites = vm.starredFavorites,
@@ -212,7 +215,7 @@ fun MainScreen(
 }
 
 @Composable
-private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit) {
+private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, onShowAlarm: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -232,6 +235,7 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.Menu, "메뉴", Modifier.size(30.dp)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("⏰ 알람") }, onClick = { menu = false; onShowAlarm() })
                 DropdownMenuItem(text = { Text("❓ 도움말") }, onClick = { menu = false; onShowHelp() })
                 DropdownMenuItem(text = { Text("⚙ 설정") }, onClick = { menu = false; onShowSettings() })
                 DropdownMenuItem(text = { Text("📄 라이선스 · 개인정보") }, onClick = { menu = false; onShowInfo() })

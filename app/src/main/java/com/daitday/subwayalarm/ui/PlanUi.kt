@@ -169,7 +169,7 @@ private fun AddChip(text: String, modifier: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WalkDialog(
+internal fun WalkDialog(
     initialLabel: String,
     initialMinutes: Int,
     onSave: (String, Int) -> Unit,
@@ -358,101 +358,21 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 Text("📍 약속 시각 (여유 ${buffer}분)", fontSize = 14.sp, color = AppColors.TextSecondary)
             }
 
-            // ---- 여유 시간 ----
-            Text("여유 시간", fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 5, 10, 15).forEach { m ->
-                    FilterChip(selected = buffer == m, onClick = { vm.setBuffer(m) }, label = { Text(if (m == 0) "없음" else "${m}분") })
-                }
-            }
-
-            // ---- 아침 준비 루틴 ----
-            HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f), modifier = Modifier.padding(top = 6.dp))
-            Text("🌅 아침 준비 (총 ${vm.routineMinutes}분)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            vm.routine.forEachIndexed { i, item ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .border(BorderStroke(1.dp, AppColors.Button), RoundedCornerShape(14.dp))
-                        .clickable { editingRoutine = item }
-                        .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(item.emoji, fontSize = 18.sp, modifier = Modifier.width(32.dp))
-                    Text(item.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text("${item.minutes}분", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = { vm.moveRoutine(item.id, -1) }, enabled = i > 0, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.KeyboardArrowUp, "위로", tint = if (i > 0) AppColors.TextSecondary else AppColors.Passed)
-                    }
-                    IconButton(onClick = { vm.removeRoutine(item.id) }, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, "삭제", tint = AppColors.TextSecondary)
-                    }
-                }
-            }
-            OutlinedButton(onClick = { addingRoutine = true }, border = BorderStroke(1.dp, AppColors.Outline)) {
-                Text("+ 준비 항목 추가", color = AppColors.TextPrimary)
-            }
-
-            // ---- 출발 알림 ----
-            HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f), modifier = Modifier.padding(top = 6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // 알람·아침 준비·여유 시간은 전용 '알람' 화면에서 설정
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+                    .background(AppColors.Accent.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
+                    .clickable { vm.screen = Screen.Alarm }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text("🔔 출발 알림", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        if (vm.departAlarmOn) vm.nextLeaveText()?.let { "다음: $it 에 '지금 나가세요'" } ?: "예약할 시각이 없어요"
-                        else "나갈 시각에 맞춰 준비·출발을 알려줘요",
-                        fontSize = 13.sp, color = AppColors.TextSecondary,
-                    )
+                    Text("⏰ 기상·출발 알람 · 아침 준비 · 여유 시간", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(vm.alarmSummary(), fontSize = 12.sp, color = AppColors.TextSecondary)
                 }
-                androidx.compose.material3.Switch(checked = vm.departAlarmOn, onCheckedChange = { vm.setDepartAlarm(it) })
-            }
-            if (vm.departAlarmOn) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("⏰ 기상 알람", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            if (vm.wakeAlarmOn) "끌 때까지 울려요 · 5분 뒤 다시 가능 · 준비 단계마다 알림"
-                            else "끄면 준비 시작 시각에 조용히 알려줘요",
-                            fontSize = 12.sp, color = AppColors.TextSecondary,
-                        )
-                    }
-                    androidx.compose.material3.Switch(checked = vm.wakeAlarmOn, onCheckedChange = { vm.setWakeAlarm(it) })
-                }
-                if (vm.wakeAlarmOn) {
-                    val ctx = androidx.compose.ui.platform.LocalContext.current
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .border(BorderStroke(1.dp, AppColors.Button), RoundedCornerShape(14.dp))
-                            .clickable { pickingSound = true }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("🔔 기상벨", fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(72.dp))
-                        Text(
-                            com.daitday.subwayalarm.tracking.WakeSound.displayName(ctx, vm.wakeSound, vm.wakeSoundName),
-                            fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("바꾸기 ▸", fontSize = 13.sp, color = AppColors.Lavender)
-                    }
-                }
-                Text("반복", fontSize = 13.sp, color = AppColors.TextSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(0 to "한 번", 1 to "평일", 2 to "매일").forEach { (r, t) ->
-                        FilterChip(selected = vm.departRepeat == r, onClick = { vm.setRepeat(r) }, label = { Text(t) })
-                    }
-                }
-                Text(
-                    buildString {
-                        if (vm.routineMinutes > 0) {
-                            append("${hhmm(start.minusMinutes(vm.routineMinutes.toLong()))} ")
-                            append(if (vm.wakeAlarmOn) "기상 알람 · " else "준비 시작 · ")
-                        }
-                        append("${hhmm(start.minusMinutes(5))} 5분 전 · ${hhmm(start)} 지금 나가세요(알람)")
-                    },
-                    fontSize = 13.sp, color = AppColors.TextPrimary,
-                )
+                Text("설정 ▸", fontSize = 14.sp, color = AppColors.Lavender)
             }
         }
         Text("노란 숫자 = 내가 입력한 시간 · 나머지는 추정 (눌러서 입력)", fontSize = 11.sp, color = AppColors.TextSecondary)
@@ -522,7 +442,7 @@ private fun hhmm(t: LocalTime): String = "%02d:%02d".format(t.hour, t.minute)
 /** 준비 항목 추가: 예시를 누르거나 직접 입력 */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun RoutineAddDialog(onAdd: (String, String, Int) -> Unit, onDismiss: () -> Unit) {
+internal fun RoutineAddDialog(onAdd: (String, String, Int) -> Unit, onDismiss: () -> Unit) {
     var emoji by remember { mutableStateOf("•") }
     var label by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("10") }
