@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,11 +73,18 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         setContent {
             SubwayTheme {
-                Box(Modifier.fillMaxSize().background(AppColors.Background).safeDrawingPadding()) {
-                    App(vm, onExit = {
-                        vm.stopTracking()
-                        finishAndRemoveTask()
-                    })
+                // Surface가 글자·아이콘 기본색(밝은 색)을 정해 줍니다. 없으면 기본값이 검정이라 어두운 배경에서 안 보여요.
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = AppColors.Background,
+                    contentColor = AppColors.TextPrimary,
+                ) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        App(vm, onExit = {
+                            vm.stopTracking()
+                            finishAndRemoveTask()
+                        })
+                    }
                 }
             }
         }
