@@ -49,34 +49,74 @@ data class Route(val stops: List<RouteStop>) {
     val busHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && stops[it + 1].station.isBus }
     val hasBus: Boolean get() = stops.any { it.station.isBus }
 
-    /**
-     * [fromIndex]부터 도착까지 예상 소요 시간(초). 실제 운행과 다를 수 있는 어림값입니다.
-     * - 지하철: 역간 거리 ÷ 약 43km/h + 정차 30초 (보통 역당 2분 남짓)
-     * - 버스: 정류장 간 거리 ÷ 약 18km/h + 정차 30초
-     * - 지하철 환승: 5분 / 버스↔버스 환승: 5분 대기
-     * - 지하철역↔버스 정류장 도보: 거리×1.3 ÷ 걷는 속도(1.2m/s) + 역 출입 2분 + 버스 대기 5분(버스로 갈아탈 때)
-     */
-    fun estimateSeconds(fromIndex: Int = 0): Int {
-        var sec = 0.0
-        for (i in fromIndex.coerceAtLeast(0) until stops.lastIndex) {
-            val a = stops[i].station
-            val b = stops[i + 1].station
-            val d = SubwayData.distanceMeters(a.lat, a.lon, b.lat, b.lon)
-            val next = stops[i + 1]
-            sec += when {
-                // 지하철역 ↔ 버스 정류장 걷기 (+ 버스로 갈아탈 땐 버스 대기)
-                isWalk(i) -> d * 1.3 / 1.2 + 120 + (if (b.isBus) 300 else 0)
-                // 버스 → 다른 버스로 갈아타기
-                b.isBus && next.transferFrom != null -> d * 1.3 / 1.2 + 300
-                b.isBus -> d / 5.0 + 30
-                else -> d / 12.0 + 30
-            }
-            // 지하철 노선끼리 환승하는 역에 도착하면 환승 시간 추가
-            if (!b.isBus && !isWalk(i) && next.transferFrom != null && !next.transferFrom.id.startsWith("bus:")) {
-                sec += 300
-            }
+    /** 같은 수단으로 이어서 타는 구간 (버스 한 노선 또는 지하철 전체) */
+    data class Leg(val start: Int, val end: Int, val isBus: Boolean, val key: String, val label: String)
+
+    /** 경로를 수단별 구간으로 나눕니다. 구간 사이(end → 다음 start)는 걷기·환승 대기입니다. */
+    fun legs(): List<Leg> {
+        val out = ArrayList<Leg>()
+        var s = 0
+        fun close(e: Int) {
+            val isBus = stops[s].station.isBus
+            val a = stops[s].station.name
+            val b = stops[e].station.name
+            out += if (isBus) {
+                val line = stops[s].line
+                Leg(s, e, true, "${line.id}:$a|$b", "${line.short}번 버스")
+            } else Leg(s, e, false, "subway:$a|$b", "지하철")
         }
-        return sec.toInt()
+        for (i in 0 until stops.lastIndex) {
+            val boundary = isWalk(i) || (stops[i + 1].station.isBus && stops[i + 1].transferFrom != null)
+            if (boundary) { close(i); s = i + 1 }
+        }
+        close(stops.lastIndex)
+        return out
+    }
+
+    /**
+     * i → i+1 한 구간의 추정 시간(초). 실제 운행과 다를 수 있는 어림값입니다.
+     * 지하철: 거리 ÷ 약 43km/h + 정차 30초, 지하철 환승 +5분
+     * 버스: 거리 ÷ 약 18km/h + 정차 30초
+     * 걷기: 거리×1.3 ÷ 1.2m/s + 역 출입 2분, 버스로 갈아탈 땐 대기 5분
+     */
+    fun segmentSeconds(i: Int): Double {
+        val a = stops[i].station
+        val next = stops[i + 1]
+        val b = next.station
+        val d = SubwayData.distanceMeters(a.lat, a.lon, b.lat, b.lon)
+        var sec = when {
+            isWalk(i) -> d * 1.3 / 1.2 + 120 + (if (b.isBus) 300 else 0)
+            b.isBus && next.transferFrom != null -> d * 1.3 / 1.2 + 300
+            b.isBus -> d / 5.0 + 30
+            else -> d / 12.0 + 30
+        }
+        if (!b.isBus && !isWalk(i) && next.transferFrom != null && !next.transferFrom.id.startsWith("bus:")) sec += 300
+        return sec
+    }
+
+    fun legEstimateSeconds(leg: Leg): Int = (leg.start until leg.end).sumOf { segmentSeconds(it) }.toInt()
+
+    /** 이 구간 뒤에 이어지는 걷기·대기 시간(초). 마지막 구간이면 0 */
+    fun transferAfterSeconds(leg: Leg): Int = if (leg.end < stops.lastIndex) segmentSeconds(leg.end).toInt() else 0
+
+    /**
+     * [fromIndex]부터 도착까지 예상 시간(초).
+     * [overrides]에 사용자가 직접 입력한 구간 시간(분)이 있으면 그 값을 쓰고,
+     * 구간 중간이면 남은 비율만큼 나눠 계산합니다.
+     */
+    fun estimateSeconds(fromIndex: Int = 0, overrides: Map<String, Int> = emptyMap()): Int {
+        var total = 0.0
+        for (leg in legs()) {
+            val from = fromIndex.coerceAtLeast(leg.start)
+            if (from < leg.end) {
+                val legDefault = (leg.start until leg.end).sumOf { segmentSeconds(it) }
+                val remainDefault = (from until leg.end).sumOf { segmentSeconds(it) }
+                val custom = overrides[leg.key]
+                total += if (custom != null && legDefault > 0) custom * 60.0 * (remainDefault / legDefault) else remainDefault
+            }
+            if (leg.end < stops.lastIndex && fromIndex <= leg.end) total += segmentSeconds(leg.end)
+        }
+        return total.toInt()
     }
 
     /** 내려야 하는 지점들: 버스↔지하철(또는 버스↔버스)로 갈아타는 곳, 그리고 최종 목적지 */

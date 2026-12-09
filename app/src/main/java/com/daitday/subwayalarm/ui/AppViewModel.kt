@@ -107,6 +107,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var favorites by mutableStateOf(prefs.favorites())
         private set
 
+    /** 직접 입력한 구간별 소요 시간(분) */
+    var legMinutes by mutableStateOf(prefs.legMinutes())
+        private set
+
+    /** [minutes]가 null이면 추정값으로 되돌림 */
+    fun setLegMinutes(key: String, minutes: Int?) {
+        legMinutes = if (minutes == null) legMinutes - key else legMinutes + (key to minutes)
+        prefs.saveLegMinutes(legMinutes)
+    }
+
     /** 즐겨찾기 알림을 눌러 앱이 열렸을 때 자동으로 추적을 시작할 즐겨찾기 id */
     var pendingAutoStart by mutableStateOf<Long?>(null)
 

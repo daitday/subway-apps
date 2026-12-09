@@ -76,6 +76,16 @@ class Prefs(context: Context) {
         get() = sp.getString("busLeg", null)?.let { runCatching { BusLeg.fromJson(org.json.JSONObject(it)) }.getOrNull() }
         set(v) = sp.edit().putString("busLeg", v?.toJson()?.toString()).apply()
 
+    /** 사용자가 직접 입력한 구간별 소요 시간(분). 키: Route.Leg.key */
+    fun legMinutes(): Map<String, Int> = runCatching {
+        val o = org.json.JSONObject(sp.getString("legMinutes", "{}") ?: "{}")
+        o.keys().asSequence().associateWith { o.getInt(it) }
+    }.getOrDefault(emptyMap())
+
+    fun saveLegMinutes(map: Map<String, Int>) {
+        sp.edit().putString("legMinutes", org.json.JSONObject(map as Map<*, *>).toString()).apply()
+    }
+
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
 
     fun saveFavorites(list: List<Favorite>) {

@@ -144,7 +144,7 @@ class TrackingService : Service() {
 
         // 추적 알림 갱신
         val text = if (remaining == 0) "도착: ${r.to.name}"
-        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(r.estimateSeconds(idx))} 남음"
+        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(r.estimateSeconds(idx, prefs.legMinutes()))} 남음"
         NotificationManagerCompat.from(this).let { nm ->
             if (Notifications.canPost(this)) {
                 try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text)) } catch (_: SecurityException) {}
