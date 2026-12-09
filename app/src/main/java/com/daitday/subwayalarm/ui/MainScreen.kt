@@ -178,7 +178,8 @@ fun MainScreen(
             PlanLegList(vm, editable = !isActive, onAddBus = onAddBus)
 
             // 편집했으면: [되돌리기] [적용] (적용해야 시간·알람이 이 경로로 다시 계산·저장됨)
-            if (vm.draft != null) DraftBar(vm)
+            if (vm.draft != null) DraftBar(vm) { vm.applyDraft(); onSaveCurrent(false) }
+            else if (vm.plan.legs.isNotEmpty() && !isActive) SaveRow(vm, onSaveCurrent, onEditFavorite)
 
             if (journey != null) {
                 if (currentIndex != null) {
@@ -552,7 +553,7 @@ private fun ScheduleLine(t: TrackingSnapshot) {
 }
 
 @Composable
-private fun DraftBar(vm: AppViewModel) {
+private fun DraftBar(vm: AppViewModel, onApplyAndSaveNew: () -> Unit) {
     val saved = vm.favoriteForCurrent()
     Column(
         Modifier
@@ -563,8 +564,8 @@ private fun DraftBar(vm: AppViewModel) {
     ) {
         Text("✏️ 경로를 바꿨어요 (아직 적용 전)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(
-            "아래 시간표는 미리보기예요. [적용]을 누르면 첫 탑승·집 나설 시각·기상 시각과 알람을 이 경로로 다시 계산해서 저장해요." +
-                (saved?.let { " 저장한 '${it.title}'에도 함께 저장돼요." } ?: ""),
+            "아래 시간표는 미리보기예요. [적용하고 저장]을 누르면 첫 탑승·집 나설 시각·기상 시각과 알람을 이 경로로 다시 계산하고 " +
+                (saved?.let { "저장한 '${it.title}'에 덮어 저장해요." } ?: "이름을 붙여 저장 목록에 넣어요."),
             fontSize = 13.sp, color = AppColors.TextSecondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -573,9 +574,34 @@ private fun DraftBar(vm: AppViewModel) {
                 border = BorderStroke(1.dp, AppColors.Outline), shape = RoundedCornerShape(16.dp),
             ) { Text("되돌리기", color = AppColors.TextPrimary) }
             Button(
-                onClick = vm::applyDraft, modifier = Modifier.weight(1.4f).height(50.dp), shape = RoundedCornerShape(16.dp),
+                onClick = { if (saved != null) vm.applyDraft() else onApplyAndSaveNew() },
+                modifier = Modifier.weight(1.6f).height(50.dp), shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
-            ) { Text("✓ 적용", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+            ) { Text("✓ 적용하고 저장", fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1) }
+        }
+    }
+}
+
+/** 편집 중이 아닐 때: 저장 안 된 경로면 눈에 띄는 [💾 이 경로 저장], 저장된 경로면 저장 상태 표시 */
+@Composable
+private fun SaveRow(
+    vm: AppViewModel,
+    onSaveCurrent: (starred: Boolean) -> Unit,
+    onEditFavorite: (com.daitday.subwayalarm.data.Favorite) -> Unit,
+) {
+    val saved = vm.favoriteForCurrent()
+    if (saved == null) {
+        OutlinedButton(
+            onClick = { onSaveCurrent(false) }, modifier = Modifier.fillMaxWidth().height(48.dp),
+            border = BorderStroke(1.dp, AppColors.Accent), shape = RoundedCornerShape(16.dp),
+        ) { Text("💾 이 경로 저장", color = AppColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().clickable { onEditFavorite(saved) }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("💾 '${saved.title}'(으)로 저장됨", fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
+            Text("이름 바꾸기", fontSize = 13.sp, color = AppColors.Accent)
         }
     }
 }
