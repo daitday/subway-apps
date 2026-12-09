@@ -1,0 +1,63 @@
+package com.daitday.subwayalarm.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.DayOfWeek
+
+/**
+ * 즐겨찾기 경로. [days]는 요일 비트마스크(월=bit0 … 일=bit6).
+ * [reminder]가 켜져 있으면 지정한 요일·시각에 "추적 시작" 알림을 보냅니다.
+ */
+data class Favorite(
+    val id: Long,
+    val name: String,
+    val from: String,
+    val to: String,
+    val reminder: Boolean = false,
+    val hour: Int = 8,
+    val minute: Int = 0,
+    val days: Int = WEEKDAYS,
+) {
+    fun hasDay(day: DayOfWeek) = days and (1 shl (day.value - 1)) != 0
+
+    fun scheduleText(): String {
+        if (!reminder || days == 0) return ""
+        val dayText = when (days) {
+            EVERYDAY -> "매일"
+            WEEKDAYS -> "평일"
+            WEEKEND -> "주말"
+            else -> DayOfWeek.values().filter { hasDay(it) }.joinToString("") { DAY_LABELS[it.value - 1] }
+        }
+        return "$dayText %02d:%02d".format(hour, minute)
+    }
+
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id).put("name", name).put("from", from).put("to", to)
+        .put("reminder", reminder).put("hour", hour).put("minute", minute).put("days", days)
+
+    companion object {
+        const val WEEKDAYS = 0b0011111
+        const val WEEKEND = 0b1100000
+        const val EVERYDAY = 0b1111111
+        val DAY_LABELS = listOf("월", "화", "수", "목", "금", "토", "일")
+
+        fun fromJson(o: JSONObject) = Favorite(
+            id = o.getLong("id"),
+            name = o.optString("name"),
+            from = o.getString("from"),
+            to = o.getString("to"),
+            reminder = o.optBoolean("reminder", false),
+            hour = o.optInt("hour", 8),
+            minute = o.optInt("minute", 0),
+            days = o.optInt("days", WEEKDAYS),
+        )
+
+        fun listToJson(list: List<Favorite>): String = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
+
+        fun listFromJson(text: String?): List<Favorite> {
+            if (text.isNullOrEmpty()) return emptyList()
+            val arr = JSONArray(text)
+            return (0 until arr.length()).mapNotNull { runCatching { fromJson(arr.getJSONObject(it)) }.getOrNull() }
+        }
+    }
+}

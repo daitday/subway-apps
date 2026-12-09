@@ -5,11 +5,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import com.daitday.subwayalarm.data.Favorite
 import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.data.Route
 import com.daitday.subwayalarm.data.Station
 import com.daitday.subwayalarm.data.SubwayData
 import com.daitday.subwayalarm.tracking.AlarmPlayer
+import com.daitday.subwayalarm.tracking.ReminderScheduler
 import com.daitday.subwayalarm.tracking.TrackingService
 import com.daitday.subwayalarm.tracking.TrackingState
 
@@ -52,6 +54,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var secondsPerStation by mutableStateOf(prefs.secondsPerStation)
         private set
 
+    var favorites by mutableStateOf(prefs.favorites())
+        private set
+
+    /** 즐겨찾기 알림을 눌러 앱이 열렸을 때 자동으로 추적을 시작할 즐겨찾기 id */
+    var pendingAutoStart by mutableStateOf<Long?>(null)
+
     /** 주변 역 검색 결과 (역, 거리 m) */
     var nearby by mutableStateOf<List<Pair<Station, Double>>>(emptyList())
 
@@ -78,6 +86,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (f == null || t == null) { message = "역 정보를 찾을 수 없어요"; return }
         from = f; to = t
         recomputeRoute(saveRecent = true)
+    }
+
+    fun favoriteForCurrent(): Favorite? =
+        favorites.find { it.from == from?.name && it.to == to?.name }
+
+    fun saveFavorite(fav: Favorite) {
+        val exists = favorites.any { it.id == fav.id }
+        val list = if (exists) favorites.map { if (it.id == fav.id) fav else it } else favorites + fav
+        favorites = list
+        prefs.saveFavorites(list)
+        ReminderScheduler.schedule(getApplication<Application>(), fav)
+    }
+
+    fun deleteFavorite(id: Long) {
+        favorites = favorites.filterNot { it.id == id }
+        prefs.saveFavorites(favorites)
+        ReminderScheduler.cancel(getApplication<Application>(), id)
+    }
+
+    /** @return 경로를 불러왔으면 true */
+    fun applyFavorite(fav: Favorite): Boolean {
+        applyRecent(fav.from to fav.to)
+        return route != null && from?.name == fav.from && to?.name == fav.to
     }
 
     fun clearRecent() {

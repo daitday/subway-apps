@@ -2,6 +2,7 @@ package com.daitday.subwayalarm.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -45,8 +46,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.daitday.subwayalarm.data.Favorite
 import com.daitday.subwayalarm.data.SubwayData
 import com.daitday.subwayalarm.tracking.Notifications
+import com.daitday.subwayalarm.tracking.ReminderScheduler
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -60,6 +63,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Notifications.createChannels(this)
+        ReminderScheduler.createChannel(this)
+        handleIntent(intent)
         setContent {
             SubwayTheme {
                 Box(Modifier.fillMaxSize().background(AppColors.Background).safeDrawingPadding()) {
@@ -69,6 +74,20 @@ class MainActivity : ComponentActivity() {
                     })
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    /** 즐겨찾기 알림에서 열린 경우 자동 추적 시작 예약 */
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(ReminderScheduler.EXTRA_AUTO_START, false) == true) {
+            val id = intent.getLongExtra(ReminderScheduler.EXTRA_FAVORITE_ID, -1)
+            if (id >= 0) vm.pendingAutoStart = id
+            intent.removeExtra(ReminderScheduler.EXTRA_AUTO_START)
         }
     }
 }
@@ -85,6 +104,11 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
     var showInfo by remember { mutableStateOf(false) }
     var findingNearby by remember { mutableStateOf(false) }
     var pending by remember { mutableStateOf(PendingAction.NONE) }
+    /** 편집 중인 즐겨찾기 (새 항목이면 isNew) */
+    var editingFavorite by remember { mutableStateOf<Pair<Favorite, Boolean>?>(null) }
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) vm.message = "알림 권한이 없으면 즐겨찾기 시간 알림을 받을 수 없어요"
+    }
 
     fun hasLocation() =
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
@@ -146,6 +170,15 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         }
     }
 
+    // 즐겨찾기 알림을 눌러 들어온 경우: 경로를 불러오고 바로 추적 시작
+    LaunchedEffect(vm.pendingAutoStart) {
+        val id = vm.pendingAutoStart ?: return@LaunchedEffect
+        vm.pendingAutoStart = null
+        val fav = vm.favorites.find { it.id == id } ?: return@LaunchedEffect
+        vm.screen = Screen.Main
+        if (!tracking.active && vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING)
+    }
+
     LaunchedEffect(vm.message) {
         vm.message?.let {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
@@ -162,6 +195,15 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             onShowRecent = { showRecent = true },
             onShowSettings = { showSettings = true },
             onShowInfo = { showInfo = true },
+            onEditFavorite = { fav ->
+                val f = vm.from; val t = vm.to
+                editingFavorite = when {
+                    fav != null -> fav to false
+                    f != null && t != null -> Favorite(System.currentTimeMillis(), "", f.name, t.name) to true
+                    else -> null
+                }
+            },
+            onStartFavorite = { fav -> if (vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING) },
         )
         is Screen.Pick -> {
             BackHandler { vm.screen = Screen.Main }
@@ -182,6 +224,21 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
     if (showRecent) RecentDialog(vm) { showRecent = false }
     if (showSettings) SettingsDialog(vm) { showSettings = false }
     if (showInfo) InfoDialog(vm.data) { showInfo = false }
+    editingFavorite?.let { (fav, isNew) ->
+        FavoriteDialog(
+            initial = fav,
+            isNew = isNew,
+            onSave = { saved ->
+                vm.saveFavorite(saved)
+                editingFavorite = null
+                if (saved.reminder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Notifications.canPost(context)) {
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onDelete = { vm.deleteFavorite(fav.id); editingFavorite = null },
+            onDismiss = { editingFavorite = null },
+        )
+    }
 }
 
 @Composable

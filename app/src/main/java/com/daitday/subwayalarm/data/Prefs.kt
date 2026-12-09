@@ -57,6 +57,12 @@ class Prefs(context: Context) {
 
     fun clearRecent() = saveRecent(emptyList())
 
+    fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
+
+    fun saveFavorites(list: List<Favorite>) {
+        sp.edit().putString("favorites", Favorite.listToJson(list)).apply()
+    }
+
     private fun saveRecent(list: List<Pair<String, String>>) {
         val arr = JSONArray()
         list.forEach { arr.put("${it.first}|${it.second}") }

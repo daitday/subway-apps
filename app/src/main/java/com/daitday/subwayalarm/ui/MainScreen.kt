@@ -28,6 +28,8 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.daitday.subwayalarm.data.Favorite
 import com.daitday.subwayalarm.data.Line
 import com.daitday.subwayalarm.data.Station
 import com.daitday.subwayalarm.tracking.TrackingSnapshot
@@ -65,6 +68,8 @@ fun MainScreen(
     onShowRecent: () -> Unit,
     onShowSettings: () -> Unit,
     onShowInfo: () -> Unit,
+    onEditFavorite: (Favorite?) -> Unit,
+    onStartFavorite: (Favorite) -> Unit,
 ) {
     val route = vm.route
     val trackingThisRoute = route != null && tracking.stationNames == route.stops.map { it.station.name }
@@ -85,6 +90,14 @@ fun MainScreen(
             }
             PillButton("최근 검색", Icons.Default.History, Modifier.weight(1f), onClick = onShowRecent)
         }
+
+        FavoritesSection(
+            favorites = vm.favorites,
+            enabled = !tracking.active,
+            onLoad = { vm.applyFavorite(it) },
+            onStart = onStartFavorite,
+            onEdit = { onEditFavorite(it) },
+        )
 
         Column(
             Modifier
@@ -108,6 +121,17 @@ fun MainScreen(
                     }
                 }
                 Spacer(Modifier.weight(1f))
+                if (route != null) {
+                    val fav = vm.favoriteForCurrent()
+                    IconButton(onClick = { onEditFavorite(fav) }) {
+                        Icon(
+                            if (fav != null) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (fav != null) "즐겨찾기 편집" else "즐겨찾기 추가",
+                            tint = if (fav != null) Color(0xFFFFC947) else AppColors.Lavender,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                }
                 IconButton(onClick = vm::toggleSound) {
                     Icon(
                         if (vm.soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
