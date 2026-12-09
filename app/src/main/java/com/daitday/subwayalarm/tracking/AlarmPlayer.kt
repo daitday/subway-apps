@@ -84,6 +84,13 @@ object AlarmPlayer {
         stopInternal(context)
         NotificationManagerCompat.from(context).cancel(Notifications.ID_ARRIVAL)
         TrackingState.update { it.copy(alarmRinging = false) }
+        AlarmRingService.stop(context)
+    }
+
+    /** 소리·진동만 멈춤 (울림 서비스가 끝날 때) */
+    fun silence(context: Context) {
+        stopInternal(context)
+        TrackingState.update { it.copy(alarmRinging = false) }
     }
 
     private fun stopInternal(context: Context) {

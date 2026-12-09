@@ -83,6 +83,7 @@ fun AlarmListScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long?) -> Uni
             vm.nextAlarm()?.let { (a, _) ->
                 Text(vm.untilText(a) ?: "", fontSize = 15.sp, color = AppColors.Lavender, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
             }
+            AlarmHealthCard(vm)
             if (vm.alarms.isEmpty()) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("알람이 없어요", fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -107,6 +108,79 @@ fun AlarmListScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long?) -> Uni
             Spacer(Modifier.width(8.dp))
             Text("알람 추가", fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+/**
+ * 알람 점검: 알람이 확실히 울리기 위한 권한을 하나씩 보여주고 [허용하기]로 바로 설정 화면에 보내요.
+ * 모두 괜찮으면 한 줄로 접히고, [1분 뒤 테스트 알람]으로 실제로 울리는지 확인할 수 있어요.
+ */
+@Composable
+private fun AlarmHealthCard(vm: AppViewModel) {
+    val context = LocalContext.current
+    var tick by remember { mutableStateOf(0) }
+    // 설정 화면에서 돌아오면 다시 점검
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { tick++ }
+    val checks = remember(tick) { com.daitday.subwayalarm.tracking.AlarmHealth.checks(context) }
+    val hint = remember { com.daitday.subwayalarm.tracking.AlarmHealth.vendorHint() }
+    val bad = checks.filter { !it.ok }
+    var expanded by remember { mutableStateOf(false) }
+    val notifLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { tick++ }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .background(if (bad.isEmpty()) AppColors.Card else Color(0x33FFB74D), RoundedCornerShape(18.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (bad.isEmpty()) "✅ 알람이 울릴 준비가 됐어요" else "⚠ 알람이 안 울릴 수 있어요 (${bad.size}개 확인 필요)",
+                fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
+            )
+            Text(if (expanded || bad.isNotEmpty()) "▲" else "▼", color = AppColors.TextSecondary)
+        }
+        if (expanded || bad.isNotEmpty()) {
+            checks.forEach { c ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (c.ok) "✅" else "⚠", modifier = Modifier.width(28.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(c.title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(c.detail, fontSize = 12.sp, color = AppColors.TextSecondary)
+                    }
+                    if (!c.ok && c.fix != null) {
+                        TextButton(onClick = {
+                            if (c.title == "알림 허용" && android.os.Build.VERSION.SDK_INT >= 33) {
+                                notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                runCatching { context.startActivity(c.fix) }
+                                    .onFailure { runCatching { context.startActivity(com.daitday.subwayalarm.tracking.AlarmHealth.appSettings(context)) } }
+                            }
+                        }) { Text("허용하기") }
+                    }
+                }
+            }
+            if (hint != null) {
+                Text("📱 이 휴대폰은 따로 확인해 주세요", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                Text(hint, fontSize = 12.sp, color = AppColors.TextSecondary)
+                TextButton(onClick = { runCatching { context.startActivity(com.daitday.subwayalarm.tracking.AlarmHealth.appSettings(context)) } }) {
+                    Text("앱 설정 열기")
+                }
+            }
+        }
+        OutlinedButton(
+            onClick = {
+                val sound = vm.alarms.firstOrNull()?.sound ?: vm.wakeSound
+                com.daitday.subwayalarm.tracking.DepartureAlarm.scheduleTest(context, 60, sound)
+                vm.message = "🔔 1분 뒤에 테스트 알람이 울려요. 화면을 끄고 기다려 보세요"
+            },
+            modifier = Modifier.fillMaxWidth(),
+            border = BorderStroke(1.dp, AppColors.Outline),
+        ) { Text("🔔 1분 뒤 테스트 알람", color = AppColors.TextPrimary) }
     }
 }
 
@@ -198,6 +272,10 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
 
     fun tryClose() { if (changed) confirmDiscard = true else onClose() }
+    // 저장할 때 알림 권한이 없으면 요청 (알람 화면·버튼이 뜨려면 필요)
+    val notifLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { onClose() }
     BackHandler { tryClose() }
 
     Box(Modifier.fillMaxSize()) {
@@ -345,7 +423,9 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
             Button(
                 onClick = {
                     vm.message = vm.saveAlarm(draft)
-                    onClose()
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && !com.daitday.subwayalarm.tracking.Notifications.canPost(context)) {
+                        notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } else onClose()
                 },
                 enabled = draft.wakeOn || draft.departOn,
                 modifier = Modifier.weight(1.4f).height(56.dp),

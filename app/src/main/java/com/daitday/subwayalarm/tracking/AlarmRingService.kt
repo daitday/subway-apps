@@ -1,0 +1,137 @@
+package com.daitday.subwayalarm.tracking
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.daitday.subwayalarm.R
+import com.daitday.subwayalarm.ui.AlarmRingActivity
+
+/**
+ * 알람이 울리는 동안 앱을 살려두는 포그라운드 서비스.
+ * - 잠금 화면 위에 전체 화면 알람([AlarmRingActivity])을 띄움
+ * - 화면이 꺼져 있어도 끝까지 울리도록 웨이크락 유지
+ * 기상 알람과 '지금 나가세요'에 씁니다.
+ */
+class AlarmRingService : Service() {
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null || intent.action == ACTION_STOP) { stopSelfNow(); return START_NOT_STICKY }
+        createChannel(this)
+        val alarmId = intent.getLongExtra(EXTRA_ALARM_ID, -1)
+        val stage = intent.getIntExtra(EXTRA_STAGE, DepartureAlarm.STAGE_WAKE)
+        val leaveAt = intent.getLongExtra(EXTRA_LEAVE_AT, 0)
+        val title = intent.getStringExtra(EXTRA_TITLE) ?: "알람"
+        val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
+        val sound = intent.getStringExtra(EXTRA_SOUND)
+
+        val full = PendingIntent.getActivity(
+            this, 9100,
+            AlarmRingActivity.intent(this, alarmId, stage, leaveAt, title, text),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getBroadcast(
+            this, 9101, Intent(this, AlarmStopReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val b = NotificationCompat.Builder(this, CH_RING)
+            .setSmallIcon(R.drawable.ic_stat_train)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setOngoing(true)
+            .setFullScreenIntent(full, true)
+            .setContentIntent(full)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+        if (stage == DepartureAlarm.STAGE_WAKE) {
+            val snooze = PendingIntent.getBroadcast(
+                this, 9102,
+                Intent(this, DepartureAlarmReceiver::class.java).setAction(DepartureAlarm.ACTION_SNOOZE)
+                    .putExtra(DepartureAlarm.EXTRA_ALARM_ID, alarmId).putExtra("leaveAt", leaveAt),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            b.addAction(0, "일어났어요", stop).addAction(0, "5분 뒤", snooze)
+        } else {
+            b.addAction(0, "알람 끄기", stop)
+        }
+        ServiceCompat.startForeground(
+            this, NOTIF_ID, b.build(),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0,
+        )
+
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subwayalarm:ring")
+            .apply { acquire(6 * 60_000L) }
+
+        if (stage == DepartureAlarm.STAGE_WAKE && sound != null) AlarmPlayer.wake(this, sound)
+        else AlarmPlayer.arrival(this, sound = true, maxMs = 60_000L)
+        return START_NOT_STICKY
+    }
+
+    private fun stopSelfNow() {
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        AlarmPlayer.silence(this)
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val CH_RING = "ring"
+        private const val NOTIF_ID = 9000
+        private const val ACTION_STOP = "com.daitday.subwayalarm.RING_STOP"
+        const val EXTRA_ALARM_ID = "alarmId"
+        const val EXTRA_STAGE = "stage"
+        const val EXTRA_LEAVE_AT = "leaveAt"
+        const val EXTRA_TITLE = "title"
+        const val EXTRA_TEXT = "text"
+        const val EXTRA_SOUND = "sound"
+
+        fun createChannel(context: Context) {
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CH_RING, "알람 울림", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "기상 알람과 '지금 나가세요' 알람"
+                    setSound(null, null)   // 소리는 앱이 직접 재생
+                    enableVibration(false)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+            )
+        }
+
+        fun start(context: Context, alarmId: Long, stage: Int, leaveAt: Long, title: String, text: String, sound: String?) {
+            val i = Intent(context, AlarmRingService::class.java)
+                .putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, stage).putExtra(EXTRA_LEAVE_AT, leaveAt)
+                .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_TEXT, text)
+            if (sound != null) i.putExtra(EXTRA_SOUND, sound)
+            try {
+                ContextCompat.startForegroundService(context, i)
+            } catch (_: Exception) {
+                // 서비스를 못 띄우는 상황이면 최소한 소리라도
+                if (stage == DepartureAlarm.STAGE_WAKE && sound != null) AlarmPlayer.wake(context, sound)
+                else AlarmPlayer.arrival(context, sound = true, maxMs = 60_000L)
+            }
+        }
+
+        fun stop(context: Context) {
+            try { context.stopService(Intent(context, AlarmRingService::class.java)) } catch (_: Exception) {}
+        }
+    }
+}

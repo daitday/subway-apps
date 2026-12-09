@@ -35,6 +35,7 @@ object DepartureAlarm {
     private const val EXTRA_LEAVE_AT = "leaveAt"
     const val EXTRA_ALARM_ID = "alarmId"
     const val EXTRA_START_PLAN = "startPlan"
+    const val TEST_ALARM_ID = -42L
     private const val REQ_BASE = 100_000
 
     /** 알람·단계별 고유 요청 코드 (알림 id로도 사용) */
@@ -42,15 +43,34 @@ object DepartureAlarm {
 
     private fun intentFor(context: Context) = Intent(context, DepartureAlarmReceiver::class.java)
 
+    /**
+     * 시계 앱과 같은 '알람 시계' 방식(setAlarmClock)으로 예약: 절전 모드에서도 정확한 시각에 울리고
+     * 상태 표시줄에 알람 아이콘이 보여요. 권한이 없으면 대략적인 예약으로 대체.
+     */
     private fun set(context: Context, code: Int, atMs: Long, intent: Intent) {
         val p = PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val am = context.getSystemService(AlarmManager::class.java)
+        val show = PendingIntent.getActivity(
+            context, 9200, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         try {
-            if (ReminderScheduler.canExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, p)
+            if (ReminderScheduler.canExact(context)) am.setAlarmClock(AlarmManager.AlarmClockInfo(atMs, show), p)
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, p)
         } catch (_: SecurityException) {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, p)
         }
+    }
+
+    private const val TEST_CODE = 99_999
+    const val EXTRA_TEST = "test"
+    const val EXTRA_SOUND = "sound"
+
+    /** 테스트 알람: [seconds]초 뒤 실제와 똑같이 울림 */
+    fun scheduleTest(context: Context, seconds: Int, sound: String) {
+        set(
+            context, TEST_CODE, System.currentTimeMillis() + seconds * 1000L,
+            intentFor(context).putExtra(EXTRA_TEST, true).putExtra(EXTRA_SOUND, sound).putExtra(EXTRA_STAGE, STAGE_WAKE),
+        )
     }
 
     /** 예약해 둔 모든 알람 취소 */
@@ -150,6 +170,7 @@ object DepartureAlarm {
 
     internal fun onFire(context: Context, alarmId: Long, stage: Int, leaveAt: Long) {
         val prefs = Prefs(context)
+        if (alarmId == TEST_ALARM_ID) return
         val a = prefs.alarms.firstOrNull { it.id == alarmId } ?: return
         if (stage == STAGE_RESCHEDULE) { finishRound(context, a); return }
 
@@ -207,8 +228,16 @@ object DepartureAlarm {
         }
 
         when (stage) {
-            STAGE_WAKE -> AlarmPlayer.wake(context, a.sound)
-            STAGE_LEAVE -> { AlarmPlayer.arrival(context, prefs.soundEnabled); finishRound(context, a) }
+            // 기상·출발: 울림 전용 서비스(전체 화면 알람, 끝까지 울림)
+            STAGE_WAKE -> {
+                NotificationManagerCompat.from(context).cancel(nid)
+                AlarmRingService.start(context, alarmId, stage, leaveAt, title, text, a.sound)
+            }
+            STAGE_LEAVE -> {
+                NotificationManagerCompat.from(context).cancel(nid)
+                AlarmRingService.start(context, alarmId, stage, leaveAt, title, text, null)
+                finishRound(context, a)
+            }
             else -> AlarmPlayer.short(context, prefs.soundEnabled)
         }
     }
@@ -219,6 +248,14 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
         val id = intent.getLongExtra(DepartureAlarm.EXTRA_ALARM_ID, -1)
         if (intent.action == DepartureAlarm.ACTION_SNOOZE) {
             DepartureAlarm.snooze(context, id, intent.getLongExtra("leaveAt", 0))
+            return
+        }
+        if (intent.getBooleanExtra(DepartureAlarm.EXTRA_TEST, false)) {
+            AlarmRingService.start(
+                context, DepartureAlarm.TEST_ALARM_ID, DepartureAlarm.STAGE_WAKE, System.currentTimeMillis(),
+                "🔔 테스트 알람", "알람이 잘 울리고 있어요! 실제 알람도 이렇게 울려요.",
+                intent.getStringExtra(DepartureAlarm.EXTRA_SOUND) ?: "builtin:wake_chime",
+            )
             return
         }
         DepartureAlarm.onFire(context, id, intent.getIntExtra("stage", DepartureAlarm.STAGE_LEAVE), intent.getLongExtra("leaveAt", 0))
