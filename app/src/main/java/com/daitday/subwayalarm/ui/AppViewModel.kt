@@ -494,4 +494,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopAlarm() = AlarmPlayer.stop(getApplication<Application>())
+
+    /** GPS가 첫 승차 지점을 못 잡을 때 직접 승차 확인 */
+    fun boarded() = TrackingService.boarded(getApplication<Application>())
 }

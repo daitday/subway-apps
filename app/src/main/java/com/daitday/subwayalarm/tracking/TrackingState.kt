@@ -14,6 +14,8 @@ data class TrackingSnapshot(
     val arrived: Boolean = false,
     val alarmRinging: Boolean = false,
     val hasFix: Boolean = false,
+    /** 아직 GPS가 경로 위 지점을 확인하지 못함 → '탔어요' 버튼 표시 */
+    val awaitingFirstFix: Boolean = false,
 )
 
 /** 서비스와 화면이 함께 보는 추적 상태 */

@@ -47,7 +47,7 @@ object Notifications {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-    fun tracking(context: Context, title: String, text: String): Notification {
+    fun tracking(context: Context, title: String, text: String, showBoarded: Boolean = false): Notification {
         val stop = PendingIntent.getService(
             context, 1,
             Intent(context, TrackingService::class.java).setAction(TrackingService.ACTION_STOP),
@@ -62,6 +62,16 @@ object Notifications {
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
             .setContentIntent(openAppIntent(context))
             .addAction(0, "추적 중지", stop)
+            .apply {
+                if (showBoarded) {
+                    val boarded = PendingIntent.getService(
+                        context, 3,
+                        Intent(context, TrackingService::class.java).setAction(TrackingService.ACTION_BOARDED),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                    addAction(0, "🚏 탔어요", boarded)
+                }
+            }
             .build()
     }
 

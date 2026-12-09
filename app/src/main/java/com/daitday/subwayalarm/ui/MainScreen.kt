@@ -179,6 +179,7 @@ fun MainScreen(
                     TrackingStatus(
                         journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking,
                         built.remainingSeconds(currentIndex, vm.legMinutes),
+                        onBoarded = vm::boarded,
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -288,9 +289,34 @@ private fun StationField(
 }
 
 @Composable
-private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot, remainingSec: Int) {
+private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot, remainingSec: Int, onBoarded: () -> Unit) {
+    if (t.awaitingFirstFix) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(AppColors.Button.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text("📡 $current 확인 중…", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "GPS가 승차 지점을 확인하면 추적이 시작돼요. 걷거나 기다리는 동안엔 알림이 울리지 않아요.",
+                fontSize = 14.sp, color = AppColors.TextSecondary,
+            )
+            Text(
+                "지하 역이라 GPS가 안 잡히면, 탄 뒤에 눌러주세요 👇",
+                fontSize = 14.sp, color = AppColors.TextSecondary,
+            )
+            Button(
+                onClick = onBoarded,
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("🚏 탔어요", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+        }
+        return
+    }
     val gps = when {
-        t.estimated -> "GPS 신호 없음 · 시간으로 추정 중"
+        t.estimated -> "GPS 신호 없음 · 시간 계획으로 추정 중 (GPS가 잡히면 바로 보정)"
         t.accuracy != null -> "GPS 정확도 ±${t.accuracy.toInt()}m"
         else -> "GPS 위치 확인 중…"
     }

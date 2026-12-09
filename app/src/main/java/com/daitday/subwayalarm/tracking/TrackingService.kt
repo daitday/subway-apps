@@ -72,6 +72,10 @@ class TrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_BOARDED -> {
+                if (tracker?.confirmBoarding(SystemClock.elapsedRealtime()) == true) onProgress()
+                return START_REDELIVER_INTENT
+            }
             ACTION_STOP -> {
                 stopTracking()
                 return START_NOT_STICKY
@@ -104,7 +108,10 @@ class TrackingService : Service() {
         fused.removeLocationUpdates(callback)
         route = r
         built = b
-        tracker = StationTracker(r, true, learnedSecondsPerStation(b), SystemClock.elapsedRealtime())
+        // 시간 추정은 시간 계획의 구간별 시간(내 기록·대기·환승 걷기 반영)을 따름
+        val segments = b?.expectedSegmentSeconds(prefs.legMinutes())?.takeIf { it.size == r.stops.lastIndex }
+            ?: DoubleArray(r.stops.lastIndex) { r.segmentSeconds(it) }
+        tracker = StationTracker(r, true, segments, SystemClock.elapsedRealtime())
         firedAlerts.clear()
         AlarmPlayer.stop(this)
         TrackingState.update {
@@ -157,15 +164,16 @@ class TrackingService : Service() {
         val sound = prefs.soundEnabled
 
         TrackingState.update {
-            it.copy(currentIndex = idx, estimated = t.estimated, arrived = remaining == 0)
+            it.copy(currentIndex = idx, estimated = t.estimated, arrived = remaining == 0 && !t.estimated, awaitingFirstFix = t.awaitingFirstFix)
         }
 
         // 추적 알림 갱신
-        val text = if (remaining == 0) "도착: ${r.to.name}"
+        val text = if (t.awaitingFirstFix) "${r.stops[0].station.name} 확인 중 · GPS가 안 잡히면 '탔어요'를 누르세요"
+        else if (remaining == 0) "도착: ${r.to.name}"
         else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(built?.remainingSeconds(idx, prefs.legMinutes()) ?: r.estimateSeconds(idx, prefs.legMinutes()))} 남음"
         NotificationManagerCompat.from(this).let { nm ->
             if (Notifications.canPost(this)) {
-                try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text)) } catch (_: SecurityException) {}
+                try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text, showBoarded = t.awaitingFirstFix)) } catch (_: SecurityException) {}
             }
         }
 
@@ -176,7 +184,22 @@ class TrackingService : Service() {
         val target = r.stops[legEnd].station
         val unit = if (target.isBus) "정류장" else "역"
         val k = "leg$legEnd"
+        val est = if (t.estimated) " (예상)" else ""
+        // GPS 확인 전에는 하차 알림을 하지 않음 (걷기·대기 중 오알림 방지)
+        if (t.awaitingFirstFix) return
         when {
+            // 시간 추정으로만 내릴 곳에 '도착'한 경우: 확정 알람 대신 확인 요청. GPS가 확인하면 그때 확정 알람.
+            rem == 0 && t.estimated -> {
+                if (firedAlerts.add("$k-est")) {
+                    firedAlerts += listOf("$k-1", "$k-2")
+                    Notifications.alert(
+                        this, "곧 ${target.name} 도착 예정",
+                        "GPS 신호가 약해서 시간으로 계산했어요. 안내 방송·역 이름을 확인하고 내리세요.", arrival = false,
+                    )
+                    AlarmPlayer.short(this, sound)
+                }
+                return
+            }
             rem == 0 && firedAlerts.add("$k-0") -> {
                 firedAlerts += listOf("$k-1", "$k-2")
                 if (isFinal) {
@@ -195,12 +218,12 @@ class TrackingService : Service() {
             }
             rem == 1 && prefs.alertOneBefore && firedAlerts.add("$k-1") -> {
                 firedAlerts += "$k-2"
-                Notifications.alert(this, "다음 ${unit}은 ${target.name}입니다", "내릴 준비를 하세요 (현재 $current)", arrival = false)
+                Notifications.alert(this, "다음 ${unit}은 ${target.name}입니다$est", "내릴 준비를 하세요 (현재 $current$est)", arrival = false)
                 AlarmPlayer.short(this, sound)
                 return
             }
             rem == 2 && prefs.alertTwoBefore && firedAlerts.add("$k-2") -> {
-                Notifications.alert(this, "${target.name}까지 2정거장", "현재 $current · 곧 도착합니다", arrival = false)
+                Notifications.alert(this, "${target.name}까지 2정거장$est", "현재 $current$est · 곧 도착합니다", arrival = false)
                 AlarmPlayer.short(this, sound)
                 return
             }
@@ -264,6 +287,7 @@ class TrackingService : Service() {
     companion object {
         const val ACTION_START = "com.daitday.subwayalarm.START"
         const val ACTION_STOP = "com.daitday.subwayalarm.STOP"
+        const val ACTION_BOARDED = "com.daitday.subwayalarm.BOARDED"
         private const val EXTRA_PLAN = "plan"
         private const val LOCATION_INTERVAL_MS = 5_000L
         private const val LOCATION_MIN_INTERVAL_MS = 2_000L
@@ -274,6 +298,11 @@ class TrackingService : Service() {
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PLAN, plan.toJson().toString())
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        /** '탔어요': GPS 대신 승차 확인 */
+        fun boarded(context: Context) {
+            context.startService(Intent(context, TrackingService::class.java).setAction(ACTION_BOARDED))
         }
 
         fun stop(context: Context) {

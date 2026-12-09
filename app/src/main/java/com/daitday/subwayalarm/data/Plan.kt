@@ -72,6 +72,36 @@ class BuiltPlan(val route: Route?, val items: List<TimeItem>, val problems: List
     fun totalSeconds(overrides: Map<String, Int>): Int = items.sumOf { itemSeconds(it, overrides) }
 
     /**
+     * 추적 중 시간 추정에 쓰는 i → i+1 구간별 예상 시간(초).
+     * - 탑승 구간: 거리 추정값, 내 기록이 있으면 그 비율로 늘이거나 줄임
+     * - 각 탑승의 첫 구간에는 그 탑승의 대기 시간을 더함 (승차 지점에서 기다린 뒤 출발하므로)
+     * - 갈아타는 구간(걷기): 계획의 걷기/환승 걷기 시간
+     */
+    fun expectedSegmentSeconds(overrides: Map<String, Int>): DoubleArray {
+        val r = route ?: return DoubleArray(0)
+        val out = DoubleArray(r.stops.lastIndex) { r.segmentSeconds(it) }
+        for (it in items) {
+            if (it.kind != TimeItem.Kind.RIDE) continue
+            val custom = overrides[it.key] ?: continue
+            val all = (it.start until it.end).sumOf { i -> out[i] }
+            if (all <= 0) continue
+            val k = custom * 60.0 / all
+            for (i in it.start until it.end) out[i] *= k
+        }
+        val walkTotals = HashMap<Int, Double>()
+        for (it in items) {
+            if ((it.kind == TimeItem.Kind.WALK || it.kind == TimeItem.Kind.TRANSFER) && it.start in out.indices && r.isWalk(it.start)) {
+                walkTotals[it.start] = (walkTotals[it.start] ?: 0.0) + itemSeconds(it, overrides)
+            }
+        }
+        for ((i, sec) in walkTotals) out[i] = sec
+        for (it in items) {
+            if (it.kind == TimeItem.Kind.WAIT && it.start in out.indices) out[it.start] += itemSeconds(it, overrides)
+        }
+        return out
+    }
+
+    /**
      * 추적 중 현재 위치([index])부터 도착까지 남은 시간(초).
      * 첫 탑승 전 걷기(집 → 정류장)는 이미 끝난 것으로 봅니다.
      */
