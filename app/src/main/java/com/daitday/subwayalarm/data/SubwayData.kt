@@ -85,8 +85,9 @@ data class Route(val stops: List<RouteStop>) {
         val b = next.station
         val d = SubwayData.distanceMeters(a.lat, a.lon, b.lat, b.lon)
         var sec = when {
-            isWalk(i) -> d * 1.3 / 1.2 + 120 + (if (b.isBus) 300 else 0)
-            b.isBus && next.transferFrom != null -> d * 1.3 / 1.2 + 300
+            // 걷기만 (대기는 다음 구간의 '대기' 단계로 따로 계산)
+            isWalk(i) -> d * 1.3 / 1.2 + 120
+            b.isBus && next.transferFrom != null -> d * 1.3 / 1.2
             b.isBus -> d / 5.0 + 30
             else -> d / 12.0 + 30
         }
@@ -99,23 +100,76 @@ data class Route(val stops: List<RouteStop>) {
     /** 이 구간 뒤에 이어지는 걷기·대기 시간(초). 마지막 구간이면 0 */
     fun transferAfterSeconds(leg: Leg): Int = if (leg.end < stops.lastIndex) segmentSeconds(leg.end).toInt() else 0
 
+    /** 타기 전 기다리는 시간 추정(초): 버스 5분, 지하철 3분 */
+    fun waitEstimateSeconds(leg: Leg): Int = if (leg.isBus) 300 else 180
+
+    enum class StepKind { HOME_WALK, WAIT, RIDE, TRANSFER_WALK, END_WALK }
+
+    /** 문에서 문까지 한 단계. [key]로 사용자가 입력한 분을 찾습니다. */
+    data class Step(
+        val kind: StepKind,
+        val key: String,
+        val label: String,
+        val detail: String,
+        val estimateSeconds: Int,
+        val leg: Leg? = null,
+    )
+
+    /** 집 → 대기 → 탑승 → (걷기 → 대기 → 탑승)… → 목적지까지 걷기 */
+    fun steps(): List<Step> {
+        val legs = legs()
+        val out = ArrayList<Step>()
+        val first = stops.first().station
+        val last = stops.last().station
+        out += Step(StepKind.HOME_WALK, "home:${first.name}", "출발지 → ${first.name}", "집 등에서 첫 정류장/역까지 걷기", 0)
+        legs.forEachIndexed { k, leg ->
+            val board = stops[leg.start].station.name
+            out += Step(
+                StepKind.WAIT, "wait:${leg.key}",
+                if (leg.isBus) "${leg.label} 대기" else "지하철 대기",
+                "$board 에서 기다리는 시간", waitEstimateSeconds(leg), leg,
+            )
+            out += Step(
+                StepKind.RIDE, leg.key, leg.label,
+                "$board → ${stops[leg.end].station.name}", legEstimateSeconds(leg), leg,
+            )
+            if (k < legs.lastIndex) {
+                val next = legs[k + 1]
+                out += Step(
+                    StepKind.TRANSFER_WALK, "walk:${leg.key}>${next.key}", "환승 걷기",
+                    "${stops[leg.end].station.name} → ${stops[next.start].station.name}", transferAfterSeconds(leg), leg,
+                )
+            }
+        }
+        out += Step(StepKind.END_WALK, "end:${last.name}", "${last.name} → 목적지", "내려서 회사 등까지 걷기", 0)
+        return out
+    }
+
     /**
-     * [fromIndex]부터 도착까지 예상 시간(초).
-     * [overrides]에 사용자가 직접 입력한 구간 시간(분)이 있으면 그 값을 쓰고,
-     * 구간 중간이면 남은 비율만큼 나눠 계산합니다.
+     * [fromIndex]부터 도착까지 예상 시간(초). [overrides]에 사용자가 입력한 분이 있으면 그 값을 씁니다.
+     * [includeHome]: 출발 전 계산이면 true (집 → 첫 정류장 걷기 포함). 추적 중이면 false.
+     * 대기 시간은 아직 그 구간을 타기 전(현재 위치가 승차 지점이거나 그 앞)일 때만 더합니다.
      */
-    fun estimateSeconds(fromIndex: Int = 0, overrides: Map<String, Int> = emptyMap()): Int {
+    fun estimateSeconds(fromIndex: Int = 0, overrides: Map<String, Int> = emptyMap(), includeHome: Boolean = false): Int {
+        fun ov(key: String): Double? = overrides[key]?.let { it * 60.0 }
         var total = 0.0
-        for (leg in legs()) {
+        val first = stops.first().station
+        if (includeHome) total += ov("home:${first.name}") ?: 0.0
+        val legs = legs()
+        legs.forEachIndexed { k, leg ->
+            if (fromIndex <= leg.start) total += ov("wait:${leg.key}") ?: waitEstimateSeconds(leg).toDouble()
             val from = fromIndex.coerceAtLeast(leg.start)
             if (from < leg.end) {
                 val legDefault = (leg.start until leg.end).sumOf { segmentSeconds(it) }
                 val remainDefault = (from until leg.end).sumOf { segmentSeconds(it) }
-                val custom = overrides[leg.key]
-                total += if (custom != null && legDefault > 0) custom * 60.0 * (remainDefault / legDefault) else remainDefault
+                val custom = ov(leg.key)
+                total += if (custom != null && legDefault > 0) custom * (remainDefault / legDefault) else remainDefault
             }
-            if (leg.end < stops.lastIndex && fromIndex <= leg.end) total += segmentSeconds(leg.end)
+            if (k < legs.lastIndex && fromIndex <= leg.end) {
+                total += ov("walk:${leg.key}>${legs[k + 1].key}") ?: transferAfterSeconds(leg).toDouble()
+            }
         }
+        total += ov("end:${stops.last().station.name}") ?: 0.0
         return total.toInt()
     }
 

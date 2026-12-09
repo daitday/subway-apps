@@ -400,7 +400,7 @@ private fun BusLegRow(leg: BusLeg, isActive: Boolean, onClick: () -> Unit, onRem
     }
 }
 
-/** 수단별 소요 시간: 직접 입력한 값(내 기록)이 있으면 그 값, 없으면 추정값 */
+/** 문에서 문까지 단계별 소요 시간: 직접 입력한 값(내 기록)이 있으면 그 값, 없으면 추정값 */
 @Composable
 private fun TimeBreakdown(
     journey: com.daitday.subwayalarm.data.Route,
@@ -408,69 +408,76 @@ private fun TimeBreakdown(
     enabled: Boolean,
     onSave: (String, Int?) -> Unit,
 ) {
-    val legs = remember(journey) { journey.legs() }
-    var editing by remember { mutableStateOf<com.daitday.subwayalarm.data.Route.Leg?>(null) }
-    val total = journey.estimateSeconds(0, overrides)
+    val steps = remember(journey) { journey.steps() }
+    var editing by remember { mutableStateOf<com.daitday.subwayalarm.data.Route.Step?>(null) }
+    val total = journey.estimateSeconds(0, overrides, includeHome = true)
 
     Column(
         Modifier
             .fillMaxWidth()
             .background(AppColors.Button.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        legs.forEachIndexed { idx, leg ->
-            val est = journey.legEstimateSeconds(leg)
-            val custom = overrides[leg.key]
-            val from = journey.stops[leg.start].station.name
-            val to = journey.stops[leg.end].station.name
+        Text("소요 시간 (눌러서 내 기록 입력)", fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(bottom = 4.dp))
+        steps.forEach { step ->
+            val custom = overrides[step.key]
+            val isRide = step.kind == com.daitday.subwayalarm.data.Route.StepKind.RIDE
+            val icon = when (step.kind) {
+                com.daitday.subwayalarm.data.Route.StepKind.HOME_WALK -> "🏠"
+                com.daitday.subwayalarm.data.Route.StepKind.WAIT -> "⏳"
+                com.daitday.subwayalarm.data.Route.StepKind.RIDE -> if (step.leg?.isBus == true) "🚌" else "🚇"
+                com.daitday.subwayalarm.data.Route.StepKind.TRANSFER_WALK -> "🚶"
+                com.daitday.subwayalarm.data.Route.StepKind.END_WALK -> "🏁"
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = enabled) { editing = leg }
-                    .padding(vertical = 6.dp),
+                    .clickable(enabled = enabled) { editing = step }
+                    .padding(vertical = if (isRide) 7.dp else 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    if (leg.isBus) Icons.Default.DirectionsBus else Icons.Default.DirectionsSubway, null,
-                    Modifier.size(20.dp), tint = AppColors.Lavender,
-                )
-                Spacer(Modifier.width(8.dp))
+                Text(icon, fontSize = if (isRide) 18.sp else 15.sp, modifier = Modifier.width(30.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(leg.label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text("$from → $to", fontSize = 12.sp, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        if (custom != null) "${custom}분" else formatDuration(est),
-                        fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                        color = if (custom != null) Color(0xFFFFC947) else AppColors.TextPrimary,
+                        step.label,
+                        fontSize = if (isRide) 15.sp else 14.sp,
+                        fontWeight = if (isRide) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isRide) AppColors.TextPrimary else AppColors.TextSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    Text(if (custom != null) "내 기록 ✎" else "추정 · 눌러서 입력 ✎", fontSize = 11.sp, color = AppColors.TextSecondary)
+                    if (isRide) Text(step.detail, fontSize = 12.sp, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-            val walk = journey.transferAfterSeconds(leg)
-            if (idx < legs.lastIndex && walk > 0) {
-                Row(Modifier.fillMaxWidth().padding(start = 28.dp, bottom = 2.dp)) {
-                    Text("🚶 걷기·환승 대기", fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
-                    Text(formatDuration(walk), fontSize = 13.sp, color = AppColors.TextSecondary)
-                }
+                Text(
+                    when {
+                        custom != null -> "${custom}분"
+                        step.estimateSeconds == 0 -> "입력 ✎"
+                        else -> formatDuration(step.estimateSeconds)
+                    },
+                    fontSize = if (isRide) 16.sp else 14.sp,
+                    fontWeight = if (isRide || custom != null) FontWeight.Bold else FontWeight.Normal,
+                    color = when {
+                        custom != null -> Color(0xFFFFC947)
+                        isRide -> AppColors.TextPrimary
+                        else -> AppColors.TextSecondary
+                    },
+                )
             }
         }
-        HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f), modifier = Modifier.padding(vertical = 4.dp))
+        HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f), modifier = Modifier.padding(vertical = 6.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("⏱ 합계 ${formatDuration(total)}", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text("지금 출발 → ${arrivalClock(total)} 도착", fontSize = 14.sp, color = AppColors.TextSecondary)
         }
+        Text("노란 숫자 = 내 기록, 흰/회색 = 추정", fontSize = 11.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 2.dp))
     }
 
-    editing?.let { leg ->
+    editing?.let { step ->
         LegTimeDialog(
-            title = leg.label,
-            subtitle = "${journey.stops[leg.start].station.name} → ${journey.stops[leg.end].station.name}",
-            estimateMinutes = (journey.legEstimateSeconds(leg) + 59) / 60,
-            current = overrides[leg.key],
-            onSave = { onSave(leg.key, it); editing = null },
+            title = step.label,
+            subtitle = step.detail,
+            estimateMinutes = (step.estimateSeconds + 59) / 60,
+            current = overrides[step.key],
+            onSave = { onSave(step.key, it); editing = null },
             onDismiss = { editing = null },
         )
     }
@@ -486,16 +493,20 @@ private fun LegTimeDialog(
     onDismiss: () -> Unit,
 ) {
     var text by remember { mutableStateOf((current ?: estimateMinutes).toString()) }
-    val minutes = text.toIntOrNull()?.takeIf { it in 1..600 }
+    val minutes = text.toIntOrNull()?.takeIf { it in 0..600 }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("$title 소요 시간") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(subtitle, fontSize = 14.sp, color = AppColors.TextSecondary)
-                Text("실제로 타 본 시간을 분 단위로 입력하세요. (추정 약 ${estimateMinutes}분)", fontSize = 14.sp)
+                Text(
+                    if (estimateMinutes > 0) "실제로 걸린 시간을 분 단위로 입력하세요. (추정 약 ${estimateMinutes}분)"
+                    else "실제로 걸린 시간을 분 단위로 입력하세요.",
+                    fontSize = 14.sp,
+                )
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { text = ((minutes ?: estimateMinutes) - 1).coerceAtLeast(1).toString() }) { Text("−") }
+                    OutlinedButton(onClick = { text = ((minutes ?: estimateMinutes) - 1).coerceAtLeast(0).toString() }) { Text("−") }
                     OutlinedTextField(
                         value = text,
                         onValueChange = { v -> text = v.filter { it.isDigit() }.take(3) },
@@ -511,7 +522,7 @@ private fun LegTimeDialog(
         confirmButton = { TextButton(onClick = { onSave(minutes) }, enabled = minutes != null) { Text("저장") } },
         dismissButton = {
             Row {
-                if (current != null) TextButton(onClick = { onSave(null) }) { Text("추정값 사용") }
+                if (current != null) TextButton(onClick = { onSave(null) }) { Text(if (estimateMinutes > 0) "추정값 사용" else "지우기") }
                 TextButton(onClick = onDismiss) { Text("취소") }
             }
         },
