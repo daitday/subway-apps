@@ -467,7 +467,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var autoPrep by mutableStateOf(prefs.autoPrep)
         private set
     private var prepTick by mutableStateOf(0)
-    fun setAutoPrep(on: Boolean) { autoPrep = on; prefs.autoPrep = on; rescheduleDeparture() }
+    fun changeAutoPrep(on: Boolean) { autoPrep = on; prefs.autoPrep = on; rescheduleDeparture() }
     /** 알람에 실제로 쓰는 준비 시간: 자동 조정이면 기록 기반, 아니면 내가 정한 항목 합 */
     val effectivePrepMinutes: Int get() { prepTick; routine; autoPrep; return prefs.effectiveRoutine().sumOf { it.minutes } }
     val effectiveRoutine: List<com.daitday.subwayalarm.data.RoutineItem> get() { prepTick; routine; autoPrep; return prefs.effectiveRoutine() }

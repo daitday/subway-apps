@@ -373,7 +373,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                                 when { diff > 2 -> " (계획보다 ${diff}분 더 걸려요)"; diff < -2 -> " (계획보다 ${-diff}분 빨라요)"; else -> " (계획과 비슷해요)" },
                             fontSize = 13.sp, color = AppColors.TextPrimary,
                         )
-                        ToggleRow("기록에 맞춰 자동 조정", "씻기·옷 입기 시간을 실제 습관 비율대로 늘이거나 줄여요", vm.autoPrep) { vm.setAutoPrep(it) }
+                        ToggleRow("기록에 맞춰 자동 조정", "씻기·옷 입기 시간을 실제 습관 비율대로 늘이거나 줄여요", vm.autoPrep) { vm.changeAutoPrep(it) }
                     } else {
                         Text(
                             "🤖 아침 기록이 ${vm.prepSampleCount}/3번 모였어요. 기상 알람에서 '일어났어요'를 누르고 추적을 시작해 집을 나서면, 3번째부터 내 실제 준비 시간에 맞춰 자동으로 조정해요.",
