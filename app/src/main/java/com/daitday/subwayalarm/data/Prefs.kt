@@ -57,6 +57,12 @@ class Prefs(context: Context) {
 
     fun clearRecent() = saveRecent(emptyList())
 
+    fun removeRecent(pair: Pair<String, String>): List<Pair<String, String>> {
+        val list = recent().filterNot { it == pair }
+        saveRecent(list)
+        return list
+    }
+
     /** 공공데이터포털 인증키 (기기에만 저장) */
     var apiKey: String
         get() = sp.getString("apiKey", "") ?: ""

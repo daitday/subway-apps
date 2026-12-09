@@ -23,6 +23,9 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsSubway
+import androidx.compose.material.icons.filled.BookmarkAdded
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NotificationsOff
@@ -76,11 +79,13 @@ fun MainScreen(
     tracking: TrackingSnapshot,
     onStartTracking: () -> Unit,
     onExit: () -> Unit,
-    onShowRecent: () -> Unit,
+    onShowSaved: () -> Unit,
     onShowSettings: () -> Unit,
     onShowInfo: () -> Unit,
     onShowHelp: () -> Unit,
-    onEditFavorite: (Favorite?) -> Unit,
+    onEditFavorite: (Favorite) -> Unit,
+    /** 지금 계획을 새로 저장 (starred = 즐겨찾기로 저장) */
+    onSaveCurrent: (starred: Boolean) -> Unit,
     onStartFavorite: (Favorite) -> Unit,
     onAddBus: (insertIndex: Int, editLegId: Long?) -> Unit,
 ) {
@@ -100,11 +105,12 @@ fun MainScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
-            PillButton("최근 검색", Icons.Default.History, Modifier.weight(1f), onClick = onShowRecent)
+            PillButton("저장 목록", Icons.Default.Bookmarks, Modifier.weight(1f), onClick = onShowSaved)
         }
 
         FavoritesSection(
-            favorites = vm.favorites,
+            favorites = vm.starredFavorites,
+            onShowAll = onShowSaved,
             enabled = !tracking.active,
             onLoad = { vm.applyFavorite(it) },
             onStart = onStartFavorite,
@@ -133,13 +139,23 @@ fun MainScreen(
                         modifier = Modifier.weight(1f),
                     )
                 } else Spacer(Modifier.weight(1f))
-                if (journey != null) {
-                    val fav = vm.favoriteForCurrent()
-                    IconButton(onClick = { onEditFavorite(fav) }) {
+                if (vm.plan.legs.isNotEmpty()) {
+                    val saved = vm.favoriteForCurrent()
+                    // 💾 저장: 처음이면 저장, 이미 저장됐으면 이름·알림 편집
+                    IconButton(onClick = { if (saved != null) onEditFavorite(saved) else onSaveCurrent(false) }) {
                         Icon(
-                            if (fav != null) Icons.Default.Star else Icons.Default.StarBorder,
-                            contentDescription = if (fav != null) "즐겨찾기 편집" else "즐겨찾기 추가",
-                            tint = if (fav != null) Color(0xFFFFC947) else AppColors.Lavender,
+                            if (saved != null) Icons.Default.BookmarkAdded else Icons.Default.BookmarkBorder,
+                            contentDescription = if (saved != null) "저장됨 (편집)" else "경로 저장",
+                            tint = if (saved != null) AppColors.Accent else AppColors.Lavender,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
+                    // ☆ 즐겨찾기: 저장된 경로면 바로 토글, 아니면 즐겨찾기로 저장
+                    IconButton(onClick = { if (saved != null) vm.toggleStar(saved) else onSaveCurrent(true) }) {
+                        Icon(
+                            if (saved?.starred == true) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (saved?.starred == true) "즐겨찾기 해제" else "즐겨찾기",
+                            tint = if (saved?.starred == true) Color(0xFFFFC947) else AppColors.Lavender,
                             modifier = Modifier.size(26.dp),
                         )
                     }

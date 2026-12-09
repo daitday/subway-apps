@@ -55,6 +55,7 @@ import com.daitday.subwayalarm.tracking.ReminderScheduler
 @Composable
 fun FavoritesSection(
     favorites: List<Favorite>,
+    onShowAll: () -> Unit,
     enabled: Boolean,
     onLoad: (Favorite) -> Unit,
     onStart: (Favorite) -> Unit,
@@ -62,8 +63,11 @@ fun FavoritesSection(
 ) {
     if (favorites.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("즐겨찾기", color = AppColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(start = 4.dp))
-        favorites.forEach { fav ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("⭐ 즐겨찾기", color = AppColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(start = 4.dp).weight(1f))
+            TextButton(onClick = onShowAll) { Text("모두 보기", fontSize = 13.sp) }
+        }
+        favorites.take(5).forEach { fav ->
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -113,6 +117,7 @@ fun FavoriteDialog(
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(initial.name) }
+    var starred by remember { mutableStateOf(initial.starred) }
     var reminder by remember { mutableStateOf(initial.reminder) }
     var days by remember { mutableIntStateOf(initial.days) }
     var hour by remember { mutableIntStateOf(initial.hour) }
@@ -135,7 +140,7 @@ fun FavoriteDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isNew) "즐겨찾기 추가" else "즐겨찾기 편집") },
+        title = { Text(if (isNew) (if (initial.starred) "즐겨찾기로 저장" else "경로 저장") else "저장한 경로 편집") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(initial.summary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -144,6 +149,12 @@ fun FavoriteDialog(
                     label = { Text("이름 (예: 출근, 퇴근)") }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Star, null, Modifier.size(20.dp), tint = if (starred) Color(0xFFFFC947) else AppColors.TextSecondary)
+                    Spacer(Modifier.width(8.dp))
+                    Text("즐겨찾기 (메인 화면에 표시)", Modifier.weight(1f))
+                    Switch(checked = starred, onCheckedChange = { starred = it })
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Alarm, null, Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
@@ -184,7 +195,7 @@ fun FavoriteDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(initial.copy(name = name.trim(), reminder = reminder && days != 0, hour = hour, minute = minute, days = days))
+                onSave(initial.copy(name = name.trim(), reminder = reminder && days != 0, hour = hour, minute = minute, days = days, starred = starred))
             }) { Text("저장") }
         },
         dismissButton = {

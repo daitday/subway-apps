@@ -23,6 +23,10 @@ data class Favorite(
     val busBefore: BusLeg? = null,
     /** 구간을 직접 구성한 계획 (2.0부터). 없으면 예전 필드로 만듦 */
     val plan: Plan? = null,
+    /** 즐겨찾기(⭐) 표시. false면 '저장한 경로'에만 보임 */
+    val starred: Boolean = true,
+    /** 저장한 시각(정렬용) */
+    val savedAt: Long = id,
 ) {
     fun effectivePlan(): Plan = plan ?: Plan.fromLegacy(from, to, busBefore, bus)
 
@@ -61,6 +65,8 @@ data class Favorite(
         .put("bus", bus?.toJson() ?: JSONObject.NULL)
         .put("busBefore", busBefore?.toJson() ?: JSONObject.NULL)
         .put("plan", plan?.toJson() ?: JSONObject.NULL)
+        .put("starred", starred)
+        .put("savedAt", savedAt)
 
     companion object {
         const val WEEKDAYS = 0b0011111
@@ -80,6 +86,9 @@ data class Favorite(
             bus = BusLeg.fromJson(o.optJSONObject("bus")),
             busBefore = BusLeg.fromJson(o.optJSONObject("busBefore")),
             plan = o.optJSONArray("plan")?.let { Plan.fromJson(it.toString()) },
+            // 예전 버전의 즐겨찾기는 모두 ⭐로 유지
+            starred = o.optBoolean("starred", true),
+            savedAt = o.optLong("savedAt", o.getLong("id")),
         )
 
         fun listToJson(list: List<Favorite>): String = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()

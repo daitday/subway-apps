@@ -35,6 +35,8 @@ sealed interface Screen {
     data class Pick(val target: PickTarget) : Screen
     data object Bus : Screen
     data object Help : Screen
+    /** 저장한 경로·즐겨찾기·최근 검색 목록 */
+    data object Saved : Screen
     data object About : Screen
 }
 
@@ -436,10 +438,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return favorites.find { it.effectivePlan().signature() == sig }
     }
 
-    fun newFavoriteForCurrent(): Favorite? {
-        if (journey == null) return null
-        return Favorite(System.currentTimeMillis(), "", "", "", plan = plan)
+    fun newFavoriteForCurrent(starred: Boolean = false): Favorite? {
+        if (plan.legs.isEmpty()) return null
+        val now = System.currentTimeMillis()
+        return Favorite(now, "", "", "", plan = plan, starred = starred, savedAt = now)
     }
+
+    /** ⭐ 켜고 끄기 */
+    fun toggleStar(fav: Favorite) {
+        saveFavorite(fav.copy(starred = !fav.starred))
+        message = if (fav.starred) "즐겨찾기에서 뺐어요 (저장 목록에는 남아 있어요)" else "⭐ 즐겨찾기에 추가했어요"
+    }
+
+    fun removeRecent(pair: Pair<String, String>) { recent = prefs.removeRecent(pair) }
+
+    /** 즐겨찾기만 (메인 화면용) */
+    val starredFavorites: List<Favorite> get() = favorites.filter { it.starred }
 
     fun saveFavorite(fav: Favorite) {
         val exists = favorites.any { it.id == fav.id }

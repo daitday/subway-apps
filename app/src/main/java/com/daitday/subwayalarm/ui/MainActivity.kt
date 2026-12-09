@@ -221,16 +221,12 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             tracking = tracking,
             onStartTracking = { requestThen(PendingAction.START_TRACKING) },
             onExit = onExit,
-            onShowRecent = { showRecent = true },
+            onShowSaved = { vm.screen = Screen.Saved },
             onShowSettings = { showSettings = true },
             onShowInfo = { vm.screen = Screen.About },
             onShowHelp = { vm.screen = Screen.Help },
-            onEditFavorite = { fav ->
-                editingFavorite = when {
-                    fav != null -> fav to false
-                    else -> vm.newFavoriteForCurrent()?.let { it to true }
-                }
-            },
+            onEditFavorite = { fav -> editingFavorite = fav to false },
+            onSaveCurrent = { starred -> editingFavorite = vm.newFavoriteForCurrent(starred)?.let { it to true } },
             onAddBus = { insertIndex, editLegId ->
                 if (!vm.hasBusKey) {
                     vm.message = "먼저 메뉴 → 설정에서 공공데이터포털 인증키를 입력해 주세요"
@@ -250,6 +246,18 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                 },
                 onFindNearby = { requestThen(PendingAction.FIND_NEARBY) },
                 findingNearby = findingNearby,
+            )
+        }
+        is Screen.Saved -> {
+            BackHandler { vm.screen = Screen.Main }
+            SavedScreen(
+                vm = vm,
+                onBack = { vm.screen = Screen.Main },
+                onStart = { fav ->
+                    vm.screen = Screen.Main
+                    if (vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING)
+                },
+                onEdit = { fav -> editingFavorite = fav to false },
             )
         }
         is Screen.Help -> {
