@@ -77,8 +77,8 @@ fun RouteDiagram(route: Route, currentIndex: Int?, modifier: Modifier = Modifier
             }
 
             // 2) 역 점 + 역명
-            val labelStyle = TextStyle(color = AppColors.TextSecondary, fontSize = 12.sp)
-            val strongLabel = labelStyle.copy(color = AppColors.TextPrimary, fontWeight = FontWeight.Bold)
+            val labelStyle = TextStyle(color = AppColors.Label, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            val strongLabel = labelStyle.copy(color = Color.White, fontWeight = FontWeight.Bold)
             for (i in 0 until n) {
                 val p = pos(i)
                 val stop = route.stops[i]

@@ -55,6 +55,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     var apiKey by mutableStateOf(prefs.apiKey)
         private set
+    var apiKeyGyeonggi by mutableStateOf(prefs.apiKeyGyeonggi)
+        private set
+    private val busKeys get() = BusApi.Keys(apiKey, apiKeyGyeonggi)
+    val hasBusKey: Boolean get() = !busKeys.isEmpty
 
     // ---- 버스 검색 화면 상태 ----
     var busQuery by mutableStateOf("")
@@ -174,9 +178,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         recomputeRoute(saveRecent = false, quiet = true)
     }
 
-    fun saveApiKey(key: String) {
-        apiKey = key.trim()
-        prefs.apiKey = apiKey
+    fun saveApiKeys(seoul: String, gyeonggi: String) {
+        apiKey = seoul.trim(); prefs.apiKey = apiKey
+        apiKeyGyeonggi = gyeonggi.trim(); prefs.apiKeyGyeonggi = apiKeyGyeonggi
     }
 
     // ---- 버스 검색 ----
@@ -193,7 +197,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         busJob = viewModelScope.launch {
             busLoading = true; busError = null; busResults = emptyList()
             try {
-                busResults = BusApi.searchRoutes(apiKey, q)
+                busResults = BusApi.searchRoutes(busKeys, q)
                 if (busResults.isEmpty()) busError = "'$q' 버스를 찾지 못했어요"
             } catch (e: Exception) {
                 busError = e.message ?: "버스 정보를 가져오지 못했어요"
@@ -209,7 +213,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         busJob = viewModelScope.launch {
             busLoading = true
             try {
-                busStops = BusApi.stops(apiKey, r)
+                busStops = BusApi.stops(busKeys, r)
                 if (busStops.size < 2) busError = "정류장 정보를 찾지 못했어요"
             } catch (e: Exception) {
                 busError = e.message ?: "정류장 정보를 가져오지 못했어요"

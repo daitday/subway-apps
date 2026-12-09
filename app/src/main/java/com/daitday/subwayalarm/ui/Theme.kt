@@ -15,6 +15,8 @@ object AppColors {
     val TextPrimary = Color(0xFFECE6F0)
     val TextSecondary = Color(0xFFB4AEBE)
     val Passed = Color(0xFF5A5763)
+    /** 노선도 역 이름 (어두운 카드 위에서 잘 보이는 밝은 색) */
+    val Label = Color(0xFFE2DCEA)
 }
 
 @Composable

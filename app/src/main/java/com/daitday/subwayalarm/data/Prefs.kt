@@ -62,6 +62,11 @@ class Prefs(context: Context) {
         get() = sp.getString("apiKey", "") ?: ""
         set(v) = sp.edit().putString("apiKey", v.trim()).apply()
 
+    /** 경기도 버스용 인증키 (비어 있으면 서울 키를 그대로 사용) */
+    var apiKeyGyeonggi: String
+        get() = sp.getString("apiKeyGg", "") ?: ""
+        set(v) = sp.edit().putString("apiKeyGg", v.trim()).apply()
+
     var busLeg: BusLeg?
         get() = sp.getString("busLeg", null)?.let { runCatching { BusLeg.fromJson(org.json.JSONObject(it)) }.getOrNull() }
         set(v) = sp.edit().putString("busLeg", v?.toJson()?.toString()).apply()

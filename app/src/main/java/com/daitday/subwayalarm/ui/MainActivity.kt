@@ -65,6 +65,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // 일부 휴대폰(삼성·샤오미 등)의 '앱 강제 다크 모드'가 노선도 글자색을 뒤집는 것 방지
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.decorView.isForceDarkAllowed = false
         Notifications.createChannels(this)
         ReminderScheduler.createChannel(this)
         handleIntent(intent)
@@ -205,7 +207,7 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                 }
             },
             onAddBus = {
-                if (vm.apiKey.isBlank()) {
+                if (!vm.hasBusKey) {
                     vm.message = "먼저 메뉴 → 설정에서 공공데이터포털 인증키를 입력해 주세요"
                     showSettings = true
                 } else vm.openBusSearch()
@@ -287,6 +289,7 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     var estimate by remember { mutableStateOf(vm.estimateWhenNoGps) }
     var sec by remember { mutableFloatStateOf(vm.secondsPerStation.toFloat()) }
     var key by remember { mutableStateOf(vm.apiKey) }
+    var keyGg by remember { mutableStateOf(vm.apiKeyGyeonggi) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -305,17 +308,26 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                 Text("버스 정보", fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                 OutlinedTextField(
                     value = key, onValueChange = { key = it.trim() },
-                    label = { Text("공공데이터포털 인증키") },
-                    placeholder = { Text("일반 인증키(Decoding)") },
+                    label = { Text("서울 버스 인증키") },
+                    placeholder = { Text("서울특별시_노선정보조회 서비스") },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
-                Text("이 휴대폰에만 저장돼요.", fontSize = 12.sp, color = AppColors.TextSecondary)
+                OutlinedTextField(
+                    value = keyGg, onValueChange = { keyGg = it.trim() },
+                    label = { Text("경기 버스 인증키") },
+                    placeholder = { Text("경기도_버스노선 조회") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+                Text(
+                    "한쪽만 넣으면 그 키로 서울·경기를 모두 조회해요. Encoding/Decoding 키 둘 다 돼요. 이 휴대폰에만 저장돼요.",
+                    fontSize = 12.sp, color = AppColors.TextSecondary,
+                )
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 vm.setAlerts(two, one, transfer, estimate, sec.toInt())
-                vm.saveApiKey(key)
+                vm.saveApiKeys(key, keyGg)
                 onDismiss()
             }) { Text("저장") }
         },

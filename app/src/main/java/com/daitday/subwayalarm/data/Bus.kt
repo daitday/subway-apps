@@ -11,6 +11,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 const val REGION_SEOUL = "seoul"
@@ -89,29 +90,40 @@ object BusApi {
     private const val SEOUL = "http://ws.bus.go.kr/api/rest/busRouteInfo"
     private const val GYEONGGI = "https://apis.data.go.kr/6410000/busrouteservice/v2"
 
-    suspend fun searchRoutes(key: String, query: String): List<BusRouteInfo> = coroutineScope {
+    /** 서울 키와 경기 키. 한쪽이 비어 있으면 다른 쪽 키를 씁니다(공공데이터포털 키는 보통 하나로 둘 다 됨). */
+    data class Keys(val seoul: String, val gyeonggi: String) {
+        val forSeoul: String get() = seoul.ifBlank { gyeonggi }
+        val forGyeonggi: String get() = gyeonggi.ifBlank { seoul }
+        val isEmpty: Boolean get() = seoul.isBlank() && gyeonggi.isBlank()
+    }
+
+    suspend fun searchRoutes(keys: Keys, query: String): List<BusRouteInfo> = coroutineScope {
         val q = query.trim()
         if (q.isEmpty()) return@coroutineScope emptyList()
-        val seoul = async { runCatching { searchSeoul(key, q) } }
-        val gg = async { runCatching { searchGyeonggi(key, q) } }
+        val seoul = async { runCatching { searchSeoul(keys.forSeoul, q) } }
+        val gg = async { runCatching { searchGyeonggi(keys.forGyeonggi, q) } }
         val s = seoul.await()
         val g = gg.await()
         val list = s.getOrDefault(emptyList()) + g.getOrDefault(emptyList())
         if (list.isEmpty()) {
-            val err = s.exceptionOrNull() ?: g.exceptionOrNull()
-            if (err != null) throw BusApiException(err.message ?: "버스 정보를 가져오지 못했어요")
+            val errors = listOfNotNull(
+                s.exceptionOrNull()?.let { "서울: ${it.message}" },
+                g.exceptionOrNull()?.let { "경기: ${it.message}" },
+            )
+            if (errors.isNotEmpty()) throw BusApiException(errors.joinToString("\n"))
         }
         // 번호가 정확히 같은 노선을 먼저
         list.sortedWith(compareBy<BusRouteInfo>({ it.name != q }, { !it.name.startsWith(q) }, { it.name.length }, { it.name }))
     }
 
-    suspend fun stops(key: String, route: BusRouteInfo): List<BusStop> =
-        if (route.region == REGION_SEOUL) seoulStops(key, route.routeId) else gyeonggiStops(key, route.routeId)
+    suspend fun stops(keys: Keys, route: BusRouteInfo): List<BusStop> =
+        if (route.region == REGION_SEOUL) seoulStops(keys.forSeoul, route.routeId)
+        else gyeonggiStops(keys.forGyeonggi, route.routeId)
 
     // ---------- 서울 ----------
 
     private suspend fun searchSeoul(key: String, q: String): List<BusRouteInfo> {
-        val tree = fetch("$SEOUL/getBusRouteList?serviceKey=${enc(key)}&strSrch=${enc(q)}&resultType=json")
+        val tree = fetch("$SEOUL/getBusRouteList?serviceKey=${encKey(key)}&strSrch=${enc(q)}&resultType=json")
         val items = collect(tree, "busRouteNm")
         if (items.isEmpty()) checkError(tree, seoul = true)
         return items.mapNotNull { m ->
@@ -129,7 +141,7 @@ object BusApi {
     }
 
     private suspend fun seoulStops(key: String, routeId: String): List<BusStop> {
-        val tree = fetch("$SEOUL/getStaionByRoute?serviceKey=${enc(key)}&busRouteId=${enc(routeId)}&resultType=json")
+        val tree = fetch("$SEOUL/getStaionByRoute?serviceKey=${encKey(key)}&busRouteId=${enc(routeId)}&resultType=json")
         val items = collect(tree, "stationNm").sortedBy { it.str("seq")?.toIntOrNull() ?: 0 }
         if (items.isEmpty()) checkError(tree, seoul = true)
         var prevDir: String? = null
@@ -146,7 +158,7 @@ object BusApi {
     // ---------- 경기 ----------
 
     private suspend fun searchGyeonggi(key: String, q: String): List<BusRouteInfo> {
-        val tree = fetch("$GYEONGGI/getBusRouteListv2?serviceKey=${enc(key)}&keyword=${enc(q)}&format=json")
+        val tree = fetch("$GYEONGGI/getBusRouteListv2?serviceKey=${encKey(key)}&keyword=${enc(q)}&format=json")
         val items = collect(tree, "routeName")
         if (items.isEmpty()) checkError(tree, seoul = false)
         return items.mapNotNull { m ->
@@ -166,7 +178,7 @@ object BusApi {
     }
 
     private suspend fun gyeonggiStops(key: String, routeId: String): List<BusStop> {
-        val tree = fetch("$GYEONGGI/getBusRouteStationListv2?serviceKey=${enc(key)}&routeId=${enc(routeId)}&format=json")
+        val tree = fetch("$GYEONGGI/getBusRouteStationListv2?serviceKey=${encKey(key)}&routeId=${enc(routeId)}&format=json")
         val items = collect(tree, "stationName").sortedBy { it.str("stationSeq")?.toDoubleOrNull()?.toInt() ?: 0 }
         if (items.isEmpty()) checkError(tree, seoul = false)
         var turnSeen = false
@@ -201,6 +213,12 @@ object BusApi {
     }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    /** Encoding 키(%가 들어간 키)를 붙여넣어도 동작하도록 한 번 풀었다가 다시 인코딩 */
+    private fun encKey(key: String): String {
+        val raw = if ('%' in key) runCatching { URLDecoder.decode(key, "UTF-8") }.getOrDefault(key) else key
+        return URLEncoder.encode(raw.trim(), "UTF-8")
+    }
 
     private fun Map<String, Any?>.str(key: String): String? =
         this[key]?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
