@@ -32,8 +32,11 @@ GPS로 현재 위치에서 가장 가까운 경로상의 역을 찾아, 남은 �
 ## 빌드 / 설치
 
 ### GitHub Actions (권장, PC 없이 가능)
-`main` 브랜치에 푸시하면 자동으로 APK를 빌드해서 **Releases**에 `app-debug.apk`로 올립니다.
-휴대폰에서 저장소의 Releases 페이지를 열어 APK를 받아 설치하면 됩니다.
+`version.properties`의 버전(주.부.수)을 올려 `main`에 푸시하면 APK를 빌드해서 **Releases**에 `v버전`으로 올립니다.
+항상 최신 버전: https://github.com/daitday/subway-apps/releases/latest
+
+모든 빌드는 `keystore/subway-alarm.jks`로 서명되어 기존 앱 위에 바로 업데이트됩니다.
+(개인용 앱이라 서명 키를 저장소에 함께 둡니다. 키가 공개되어 있으므로 이 저장소 Releases가 아닌 곳에서 받은 APK는 설치하지 마세요.)
 (처음 설치 시 "출처를 알 수 없는 앱 설치"를 허용해야 합니다.)
 
 ### Android Studio

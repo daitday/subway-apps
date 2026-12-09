@@ -345,9 +345,13 @@ private fun SwitchRow(text: String, checked: Boolean, onChange: (Boolean) -> Uni
 
 @Composable
 private fun InfoDialog(data: SubwayData, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("지하철역 알람") },
+        title = { Text("지하철역 알람 v$version") },
         text = {
             Text(
                 "GPS로 현재 위치에서 가장 가까운 경로상의 역을 찾아 종착역 2역 전·1역 전·도착 시 알려줍니다. 지하철에서 내린 뒤 버스(서울·경기)까지 이어서 추적할 수 있어요.\n\n" +

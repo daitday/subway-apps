@@ -1,3 +1,11 @@
+import java.util.Properties
+
+// 버전은 저장소 최상단 version.properties 의 VERSION_NAME(주.부.수 = aa.bb.cc) 하나로 관리합니다.
+val versionProps = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
+val appVersionName: String = versionProps.getProperty("VERSION_NAME").trim()
+val (vMajor, vMinor, vPatch) = appVersionName.split(".").map { it.toInt() }
+val appVersionCode = vMajor * 10000 + vMinor * 100 + vPatch
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -12,17 +20,29 @@ android {
         applicationId = "com.daitday.subwayalarm"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
+    }
+
+    // 모든 빌드를 같은 키로 서명해야 휴대폰에서 '업데이트'로 설치됩니다.
+    signingConfigs {
+        create("shared") {
+            storeFile = rootProject.file("keystore/subway-alarm.jks")
+            storePassword = "subwayalarm"
+            keyAlias = "subwayalarm"
+            keyPassword = "subwayalarm"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("shared")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // 서명 키를 설정하기 전까지는 디버그 키로 서명해 바로 설치할 수 있게 합니다.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("shared")
         }
     }
     compileOptions {

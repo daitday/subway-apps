@@ -22,22 +22,35 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '[:space:]')
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APK
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "subway-alarm-v${{ steps.ver.outputs.version }}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: subway-alarm-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: subway-alarm-v${{ steps.ver.outputs.version }}
+          path: subway-alarm-v${{ steps.ver.outputs.version }}.apk
 
-      # main 브랜치에 올라갈 때마다 휴대폰에서 바로 받을 수 있게 릴리스로도 올립니다.
-      - name: Publish to Releases
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      # version.properties 의 버전이 새로 올라갔을 때만 릴리스를 만듭니다 (태그 v주.부.수).
+      - name: Publish release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.ver.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: 지하철역 알람 빌드 ${{ github.run_number }}
-          prerelease: true
-          files: app/build/outputs/apk/debug/app-debug.apk
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: 지하철역 알람 v${{ steps.ver.outputs.version }}
+          make_latest: true
+          body_path: CHANGELOG-latest.md
+          files: subway-alarm-v${{ steps.ver.outputs.version }}.apk
