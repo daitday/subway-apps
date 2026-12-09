@@ -182,6 +182,65 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("alarmCodes", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
         set(v) = sp.edit().putStringSet("alarmCodes", v.map { it.toString() }.toSet()).apply()
 
+    // ---------- 아침 준비 스마트 추정 (내 기록 학습) ----------
+
+    /** [일어난 시각, 집을 나선 시각] 기록 (epoch ms). 집 나섬은 0이면 아직 */
+    private fun prepLogRaw(): MutableList<LongArray> = runCatching {
+        val arr = org.json.JSONArray(sp.getString("prepLog", "[]"))
+        (0 until arr.length()).map { i -> arr.getJSONArray(i).let { longArrayOf(it.getLong(0), it.getLong(1)) } }.toMutableList()
+    }.getOrDefault(mutableListOf())
+
+    private fun savePrepLog(list: List<LongArray>) {
+        val arr = org.json.JSONArray()
+        list.takeLast(30).forEach { arr.put(org.json.JSONArray().put(it[0]).put(it[1])) }
+        sp.edit().putString("prepLog", arr.toString()).apply()
+    }
+
+    /** 기상 알람에서 '일어났어요'를 누른 시각 */
+    fun recordWake(now: Long = System.currentTimeMillis()) {
+        val list = prepLogRaw()
+        list += longArrayOf(now, 0L)
+        savePrepLog(list)
+    }
+
+    /** 집을 나선 시각 (추적 시작). 3시간 안에 일어난 기록이 있을 때만 짝지음 */
+    fun recordLeave(now: Long = System.currentTimeMillis()) {
+        val list = prepLogRaw()
+        val last = list.lastOrNull() ?: return
+        if (last[1] != 0L || now - last[0] > 3 * 3600_000L || now <= last[0]) return
+        last[1] = now
+        savePrepLog(list)
+    }
+
+    /** 실제 준비 시간(분) 기록들: 10분~3시간 사이만, 최근 순 */
+    fun prepSamples(): List<Int> = prepLogRaw()
+        .filter { it[1] > it[0] }
+        .map { ((it[1] - it[0]) / 60_000L).toInt() }
+        .filter { it in 10..180 }
+        .takeLast(10)
+
+    /** 기록이 3번 이상이면 중앙값(분) = 내 실제 준비 시간 추정 */
+    fun learnedPrepMinutes(): Int? {
+        val s = prepSamples().sorted()
+        if (s.size < 3) return null
+        return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
+    }
+
+    /** 기록에 맞춰 준비 시간을 자동으로 조정할지 */
+    var autoPrep: Boolean
+        get() = sp.getBoolean("autoPrep", true)
+        set(v) = sp.edit().putBoolean("autoPrep", v).apply()
+
+    /** 실제로 쓰는 준비 루틴: 자동 조정이 켜져 있고 기록이 있으면 비율대로 늘이거나 줄임 */
+    fun effectiveRoutine(): List<RoutineItem> {
+        val base = routine
+        val learned = learnedPrepMinutes()
+        val total = base.sumOf { it.minutes }
+        if (!autoPrep || learned == null || total <= 0) return base
+        val k = learned.toDouble() / total
+        return base.map { it.copy(minutes = Math.round(it.minutes * k).toInt().coerceAtLeast(1)) }
+    }
+
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
 
     fun saveFavorites(list: List<Favorite>) {

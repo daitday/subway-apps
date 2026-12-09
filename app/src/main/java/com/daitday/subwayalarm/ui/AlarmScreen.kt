@@ -84,6 +84,8 @@ fun AlarmListScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long?) -> Uni
                 Text(vm.untilText(a) ?: "", fontSize = 15.sp, color = AppColors.Lavender, modifier = Modifier.padding(start = 8.dp, bottom = 8.dp))
             }
             AlarmHealthCard(vm)
+            // 새 아침 기록 반영 (화면에 돌아올 때마다)
+            androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.refreshPrepLearning() }
             if (vm.alarms.isEmpty()) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("알람이 없어요", fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -201,7 +203,10 @@ private fun AlarmRow(vm: AppViewModel, a: AlarmItem, onClick: () -> Unit) {
                 fontSize = 30.sp, fontWeight = FontWeight.Bold, color = dim,
             )
             Text(
-                (if (a.wakeOn) "⏰ 기상" else "🏠 출발") + " · 📍 ${hm(a.targetMinute)} ${a.name.ifBlank { "도착" }}",
+                if (!a.hasTarget) "⚠ 경로에 약속 시각이 없어요"
+                else (if (a.wakeOn) "⏰ 기상" else "🏠 출발") +
+                    (if (a.firstRide.isNotEmpty()) " · ${if (a.firstRide.contains("버스")) "🚌" else "🚇"} ${hm(a.boardMinute)} 탑승" else "") +
+                    " · 📍 ${hm(a.targetMinute)} ${a.name.ifBlank { "도착" }}",
                 fontSize = 14.sp, color = if (a.enabled) AppColors.TextSecondary else AppColors.Passed,
             )
             Text(
@@ -263,7 +268,6 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
     val calc = vm.withComputed(draft)
     val changed = draft != original
 
-    var pickingTime by remember { mutableStateOf(false) }
     var pickingSound by remember { mutableStateOf(false) }
     var pickingPlan by remember { mutableStateOf(false) }
     var editingRoutine by remember { mutableStateOf<RoutineItem?>(null) }
@@ -289,29 +293,38 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 100.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // ① 약속 시각 + 계산 결과
+                // ① 어떤 경로(약속)에 맞춰 깨울지
                 EditSection {
-                    Text("📍 약속(도착) 시각", fontSize = 14.sp, color = AppColors.TextSecondary)
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .border(BorderStroke(1.5.dp, AppColors.Lavender), RoundedCornerShape(18.dp))
-                            .clickable { pickingTime = true }
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { Text(ampm(draft.targetMinute), fontSize = 34.sp, fontWeight = FontWeight.Bold) }
-                    HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f), modifier = Modifier.padding(vertical = 4.dp))
-                    CalcRow("⏰", "일어나기", calc.wakeMinute, strong = draft.wakeOn, off = !draft.wakeOn)
-                    CalcRow("🌅", "아침 준비 ${calc.routineMin}분", calc.wakeMinute, small = true)
-                    CalcRow("🏠", "집에서 나가기", calc.leaveMinute, strong = true)
-                    CalcRow("🚶", "이동 ${formatDuration(calc.offsetSec)}", calc.leaveMinute, small = true)
-                    CalcRow("🏁", "도착 (여유 ${draft.bufferMin}분)", draft.targetMinute - draft.bufferMin, small = true)
+                    Text("🗺 어떤 경로에 맞춰 깨울까요?", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    PickRow(vm.planNameFor(draft), calc.summary.ifBlank { "경로가 비어 있어요" }) { pickingPlan = true }
                 }
 
-                // ② 경로
+                // ② 경로에서 계산된 시간표 (직접 시간을 정하지 않음)
                 EditSection {
-                    Text("🗺 어떤 경로로 갈까요?", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    PickRow(vm.planNameFor(draft), calc.summary.ifBlank { "경로 없음 → 이동 0분으로 계산" }) { pickingPlan = true }
+                    if (!calc.hasTarget) {
+                        Text("⚠ 이 경로에 약속 시각이 아직 없어요", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D))
+                        Text("경로의 '시간 계획'에서 도착 목표(약속) 시각을 정하면 알람 시각이 자동으로 계산돼요.", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    } else {
+                        Text("이 경로로 약속에 늦지 않으려면", fontSize = 13.sp, color = AppColors.TextSecondary)
+                        CalcRow("⏰", "일어나기", calc.wakeMinute, strong = true, off = !draft.wakeOn)
+                        var t = calc.wakeMinute
+                        vm.effectiveRoutine.forEach { item ->
+                            CalcRow(item.emoji, "${item.label} ${item.minutes}분", t, small = true)
+                            t += item.minutes
+                        }
+                        CalcRow("🏠", "집에서 나가기", calc.leaveMinute, strong = true)
+                        if (calc.firstRide.isNotEmpty()) {
+                            CalcRow("🚶", "${calc.firstStop} 도착", calc.atStopMinute, small = true)
+                            CalcRow(if (calc.firstRide.contains("버스")) "🚌" else "🚇", "${calc.firstRide} 타기", calc.boardMinute, strong = true)
+                        }
+                        CalcRow("🏁", "도착 (여유 ${calc.bufferMin}분)", calc.targetMinute - calc.bufferMin, small = true)
+                        CalcRow("📍", "약속", calc.targetMinute, small = true)
+                    }
+                    OutlinedButton(
+                        onClick = { if (changed) confirmDiscard = true else vm.openRouteTimePlan(draft) },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, AppColors.Outline),
+                    ) { Text(if (calc.hasTarget) "약속 시각·여유 바꾸기 (경로 시간 계획) ▸" else "경로 시간 계획에서 약속 시각 정하기 ▸", color = AppColors.Lavender) }
                 }
 
                 // ③ 반복
@@ -348,21 +361,28 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                     }
                 }
 
-                // ⑤ 여유
+                // ⑤ 아침 준비: 내 기록으로 스마트 추정
                 EditSection {
-                    Text("🛟 여유 시간 (약속보다 일찍 도착)", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0, 5, 10, 15, 20).forEach { m ->
-                            FilterChip(selected = draft.bufferMin == m, onClick = { draft = draft.copy(bufferMin = m) }, label = { Text(if (m == 0) "없음" else "${m}분") })
-                        }
+                    Text("🌅 아침 준비 · ${vm.effectivePrepMinutes}분", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    val learned = vm.learnedPrepMinutes
+                    val planned = vm.routineMinutes
+                    if (learned != null) {
+                        val diff = learned - planned
+                        Text(
+                            "🤖 최근 ${vm.prepSampleCount}번 아침 기록: 일어나서 집을 나서기까지 실제 ${learned}분" +
+                                when { diff > 2 -> " (계획보다 ${diff}분 더 걸려요)"; diff < -2 -> " (계획보다 ${-diff}분 빨라요)"; else -> " (계획과 비슷해요)" },
+                            fontSize = 13.sp, color = AppColors.TextPrimary,
+                        )
+                        ToggleRow("기록에 맞춰 자동 조정", "씻기·옷 입기 시간을 실제 습관 비율대로 늘이거나 줄여요", vm.autoPrep) { vm.setAutoPrep(it) }
+                    } else {
+                        Text(
+                            "🤖 아침 기록이 ${vm.prepSampleCount}/3번 모였어요. 기상 알람에서 '일어났어요'를 누르고 추적을 시작해 집을 나서면, 3번째부터 내 실제 준비 시간에 맞춰 자동으로 조정해요.",
+                            fontSize = 13.sp, color = AppColors.TextSecondary,
+                        )
                     }
-                }
-
-                // ⑥ 아침 준비 (모든 알람 공통, 바로 적용)
-                EditSection {
-                    Text("🌅 아침 준비 · 총 ${vm.routineMinutes}분", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("모든 알람에 공통으로 쓰여요 (바로 적용)", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    Text("준비 항목 (모든 알람 공통, 바로 적용)", fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 4.dp))
                     vm.routine.forEachIndexed { i, item ->
+                        val eff = vm.effectiveRoutine.getOrNull(i)?.minutes ?: item.minutes
                         Row(
                             Modifier
                                 .fillMaxWidth()
@@ -373,7 +393,11 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         ) {
                             Text(item.emoji, fontSize = 18.sp, modifier = Modifier.width(32.dp))
                             Text(item.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                            Text("${item.minutes}분", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (eff != item.minutes) "${item.minutes}→${eff}분" else "${item.minutes}분",
+                                fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                color = if (eff != item.minutes) Color(0xFFFFC947) else AppColors.TextPrimary,
+                            )
                             IconButton(onClick = { vm.moveRoutine(item.id, -1) }, enabled = i > 0, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Default.KeyboardArrowUp, "위로", tint = if (i > 0) AppColors.TextSecondary else AppColors.Passed)
                             }
@@ -427,7 +451,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                     } else onClose()
                 },
-                enabled = draft.wakeOn || draft.departOn,
+                enabled = (draft.wakeOn || draft.departOn) && calc.hasTarget,
                 modifier = Modifier.weight(1.4f).height(56.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
@@ -436,16 +460,6 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
     }
 
     // ---- 대화상자 ----
-    if (pickingTime) {
-        val state = rememberTimePickerState(initialHour = draft.targetMinute / 60, initialMinute = draft.targetMinute % 60, is24Hour = false)
-        AlertDialog(
-            onDismissRequest = { pickingTime = false },
-            title = { Text("약속(도착) 시각") },
-            text = { TimePicker(state = state) },
-            confirmButton = { TextButton(onClick = { draft = draft.copy(targetMinute = state.hour * 60 + state.minute); pickingTime = false }) { Text("확인") } },
-            dismissButton = { TextButton(onClick = { pickingTime = false }) { Text("취소") } },
-        )
-    }
     if (pickingSound) {
         WakeSoundDialog(
             currentKey = draft.sound, currentName = draft.soundName,

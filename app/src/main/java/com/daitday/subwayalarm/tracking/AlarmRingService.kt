@@ -43,7 +43,9 @@ class AlarmRingService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stop = PendingIntent.getBroadcast(
-            this, 9101, Intent(this, AlarmStopReceiver::class.java),
+            this, 9101,
+            Intent(this, AlarmStopReceiver::class.java)
+                .putExtra("wake", stage == DepartureAlarm.STAGE_WAKE && alarmId != DepartureAlarm.TEST_ALARM_ID),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = NotificationCompat.Builder(this, CH_RING)

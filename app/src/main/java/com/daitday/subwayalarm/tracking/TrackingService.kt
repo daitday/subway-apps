@@ -189,6 +189,8 @@ class TrackingService : Service() {
         tracker = StationTracker(r, true, segments, waits, startAt, arriveAt, fallbackAt)
         motion?.stop()
         motion = MotionSensors(this, motionListener).also { it.start() }
+        // 아침 준비 학습: 집을 나선 시각 기록 (일어난 지 3시간 안일 때만 짝지어짐)
+        prefs.recordLeave()
         setupSchedule(b, overrides, waits)
         firedAlerts.clear()
         AlarmPlayer.stop(this)

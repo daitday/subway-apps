@@ -25,7 +25,22 @@ data class AlarmItem(
     val offsetSec: Int = 0,
     val routineMin: Int = 0,
     val summary: String = "",
+    /** 경로에 약속 시각이 정해져 있는지 (없으면 울리지 않음) */
+    val hasTarget: Boolean = true,
+    /** 집 → 첫 정류장/역 걷기(초) */
+    val homeWalkSec: Int = 0,
+    /** 첫 탑승 대기(초) */
+    val firstWaitSec: Int = 0,
+    /** 첫 수단 이름 (예: 구로11번 버스, 지하철 2호선) */
+    val firstRide: String = "",
+    /** 첫 승차 정류장/역 */
+    val firstStop: String = "",
 ) {
+    /** 첫 정류장/역에 도착할 시각(하루 중 분) */
+    val atStopMinute: Int get() = Math.floorMod(leaveMinute + (homeWalkSec + 59) / 60, 24 * 60)
+    /** 첫 수단을 탈 시각(하루 중 분) */
+    val boardMinute: Int get() = Math.floorMod(atStopMinute + (firstWaitSec + 59) / 60, 24 * 60)
+
     /** 나갈 시각(하루 중 분, 0~1439) */
     val leaveMinute: Int get() = Math.floorMod(targetMinute - bufferMin - (offsetSec + 59) / 60, 24 * 60)
     /** 일어날 시각(하루 중 분) */

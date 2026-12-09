@@ -106,6 +106,8 @@ object AlarmPlayer {
 class AlarmStopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         AlarmPlayer.stop(context)
+        // 기상 알람을 알림에서 끈 경우도 '일어난 시각'으로 기록
+        if (intent.getBooleanExtra("wake", false)) com.daitday.subwayalarm.data.Prefs(context).recordWake()
         // 눌린 알림도 닫기
         intent.getIntExtra("nid", -1).takeIf { it >= 0 }?.let { NotificationManagerCompat.from(context).cancel(it) }
     }

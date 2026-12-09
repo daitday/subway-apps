@@ -112,12 +112,12 @@ object DepartureAlarm {
     fun schedule(context: Context) {
         cancelAll(context)
         val prefs = Prefs(context)
-        val routine = prefs.routine.take(MAX_STEPS)
+        val routine = prefs.effectiveRoutine().take(MAX_STEPS)
         val now = LocalDateTime.now()
         val zone = ZoneId.systemDefault()
         val codes = HashSet<Int>()
         for (a in prefs.alarms) {
-            if (!a.enabled || (!a.wakeOn && !a.departOn)) continue
+            if (!a.enabled || !a.hasTarget || (!a.wakeOn && !a.departOn)) continue
             val leave = nextLeave(a, now) ?: continue
             val leaveMs = leave.atZone(zone).toInstant().toEpochMilli()
             val wakeAt = leave.minusMinutes(a.routineMin.toLong())
@@ -177,11 +177,12 @@ object DepartureAlarm {
         val leave = Instant.ofEpochMilli(leaveAt).atZone(ZoneId.systemDefault()).toLocalTime()
         val clock = "%02d:%02d".format(leave.hour, leave.minute)
         val target = AlarmItem.hhmm(a.targetMinute)
-        val routine = prefs.routine
+        val routine = prefs.effectiveRoutine()
         val label = a.name.ifBlank { "약속" }
         val (title, text) = when {
             stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
-                append("$clock 출발 · $target $label")
+                if (a.firstRide.isNotEmpty()) append("${AlarmItem.hhmm(a.boardMinute)} ${a.firstRide} 탑승 · ")
+                append("$clock 집 나서기 · $target $label")
                 routine.firstOrNull()?.let { append(" · 먼저 ${it.emoji} ${it.label} ${it.minutes}분") }
             }
             stage >= STAGE_STEP_BASE -> {
@@ -189,7 +190,7 @@ object DepartureAlarm {
                 "다음: ${item?.emoji ?: ""} ${item?.label ?: "준비"}" to "${item?.minutes ?: 0}분 · $clock 에 나가야 해요"
             }
             stage == STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나가세요 · 신발 신을 시간!"
-            else -> "지금 나가세요!" to "지금 나가면 $target $label · 눌러서 추적 시작"
+            else -> "지금 나가세요!" to (if (a.firstRide.isNotEmpty()) "${AlarmItem.hhmm(a.boardMinute)} ${a.firstStop}에서 ${a.firstRide} · " else "") + "$target $label · 눌러서 추적 시작"
         }
         ReminderScheduler.createChannel(context)
         val nid = code(alarmId, stage)

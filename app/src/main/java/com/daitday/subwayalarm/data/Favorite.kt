@@ -27,6 +27,10 @@ data class Favorite(
     val starred: Boolean = true,
     /** 저장한 시각(정렬용) */
     val savedAt: Long = id,
+    /** 이 경로의 약속(도착) 시각, 하루 중 분. null = 아직 안 정함 */
+    val targetMinute: Int? = null,
+    /** 약속보다 일찍 도착할 여유(분) */
+    val bufferMin: Int? = null,
 ) {
     fun effectivePlan(): Plan = plan ?: Plan.fromLegacy(from, to, busBefore, bus)
 
@@ -67,6 +71,8 @@ data class Favorite(
         .put("plan", plan?.toJson() ?: JSONObject.NULL)
         .put("starred", starred)
         .put("savedAt", savedAt)
+        .put("target", targetMinute ?: JSONObject.NULL)
+        .put("buffer", bufferMin ?: JSONObject.NULL)
 
     companion object {
         const val WEEKDAYS = 0b0011111
@@ -89,6 +95,8 @@ data class Favorite(
             // 예전 버전의 즐겨찾기는 모두 ⭐로 유지
             starred = o.optBoolean("starred", true),
             savedAt = o.optLong("savedAt", o.getLong("id")),
+            targetMinute = if (o.isNull("target") || !o.has("target")) null else o.optInt("target"),
+            bufferMin = if (o.isNull("buffer") || !o.has("buffer")) null else o.optInt("buffer"),
         )
 
         fun listToJson(list: List<Favorite>): String = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()

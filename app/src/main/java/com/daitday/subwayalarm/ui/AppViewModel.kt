@@ -339,13 +339,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPlanTime(minuteOfDay: Int) {
         planMinute = minuteOfDay; prefs.planMinuteOfDay = minuteOfDay
+        syncTimeToSavedRoute()
         rescheduleDeparture()
     }
 
     /** 약속보다 미리 도착할 여유(분) */
     var bufferMinutes by mutableStateOf(prefs.bufferMinutes)
         private set
-    fun setBuffer(min: Int) { bufferMinutes = min; prefs.bufferMinutes = min; rescheduleDeparture() }
+    fun setBuffer(min: Int) { bufferMinutes = min; prefs.bufferMinutes = min; syncTimeToSavedRoute(); rescheduleDeparture() }
+
+    /** 지금 내 경로가 저장된 경로와 같으면, 시간 계획의 약속 시각·여유를 그 저장 경로에도 반영 */
+    private fun syncTimeToSavedRoute() {
+        if (!planByArrival || planMinute < 0) return
+        val fav = favoriteForCurrent() ?: return
+        if (fav.targetMinute == planMinute && fav.bufferMin == bufferMinutes) return
+        val updated = fav.copy(targetMinute = planMinute, bufferMin = bufferMinutes)
+        favorites = favorites.map { if (it.id == fav.id) updated else it }
+        prefs.saveFavorites(favorites)
+    }
 
     // ---- 출발 알림 (도착 목표 기준) ----
     var departAlarmOn by mutableStateOf(prefs.departAlarmOn)
@@ -414,10 +425,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun planNameFor(a: com.daitday.subwayalarm.data.AlarmItem): String =
         a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id }?.title } ?: "지금 내 경로"
 
-    /** 이동 시간·아침 준비·요약을 지금 값으로 다시 계산 */
+    /** 알람이 쓰는 저장 경로 (없으면 null = 지금 내 경로) */
+    private fun favFor(a: com.daitday.subwayalarm.data.AlarmItem): Favorite? =
+        a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id } }
+
+    /** 경로의 약속 시각: 저장 경로면 그 경로에 저장된 시각, 지금 내 경로면 시간 계획의 도착 목표 */
+    fun targetFor(a: com.daitday.subwayalarm.data.AlarmItem): Int? {
+        val fav = favFor(a)
+        return if (fav != null) fav.targetMinute else if (planByArrival && planMinute >= 0) planMinute else null
+    }
+
+    private fun bufferFor(a: com.daitday.subwayalarm.data.AlarmItem): Int = favFor(a)?.bufferMin ?: bufferMinutes
+
+    /**
+     * 알람 시각은 모두 경로에서 계산: 약속 시각·여유(경로) → 이동 → 첫 탑승 → 집 나서기 → 아침 준비 → 기상
+     */
     fun withComputed(a: com.daitday.subwayalarm.data.AlarmItem): com.daitday.subwayalarm.data.AlarmItem {
         val p = planFor(a)
-        return a.copy(offsetSec = p.build(data).totalSeconds(legMinutes), routineMin = routineMinutes, summary = p.summary())
+        val b = p.build(data)
+        val target = targetFor(a)
+        val firstRide = b.items.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE }
+        val firstWait = b.items.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.WAIT }
+        return a.copy(
+            targetMinute = target ?: a.targetMinute,
+            hasTarget = target != null,
+            bufferMin = bufferFor(a),
+            offsetSec = b.totalSeconds(legMinutes),
+            routineMin = effectivePrepMinutes,
+            summary = p.summary(),
+            homeWalkSec = b.homeWalkSeconds(legMinutes),
+            firstWaitSec = firstWait?.let { b.itemSeconds(it, legMinutes) } ?: 0,
+            firstRide = firstRide?.let { if (it.isBus) it.label else "지하철 " + (b.route?.stops?.getOrNull(it.start)?.line?.name ?: "") }?.trim() ?: "",
+            firstStop = firstRide?.let { b.route?.stops?.getOrNull(it.start)?.station?.name } ?: "",
+        )
+    }
+
+    // ---- 아침 준비 스마트 추정 ----
+    /** 기록으로 추정한 실제 준비 시간(분), 기록이 3번 미만이면 null */
+    val learnedPrepMinutes: Int? get() { prepTick; return prefs.learnedPrepMinutes() }
+    val prepSampleCount: Int get() { prepTick; return prefs.prepSamples().size }
+    var autoPrep by mutableStateOf(prefs.autoPrep)
+        private set
+    private var prepTick by mutableStateOf(0)
+    fun setAutoPrep(on: Boolean) { autoPrep = on; prefs.autoPrep = on; rescheduleDeparture() }
+    /** 알람에 실제로 쓰는 준비 시간: 자동 조정이면 기록 기반, 아니면 내가 정한 항목 합 */
+    val effectivePrepMinutes: Int get() { prepTick; routine; autoPrep; return prefs.effectiveRoutine().sumOf { it.minutes } }
+    val effectiveRoutine: List<com.daitday.subwayalarm.data.RoutineItem> get() { prepTick; routine; autoPrep; return prefs.effectiveRoutine() }
+    /** 화면이 다시 보일 때 새 기록 반영 */
+    fun refreshPrepLearning() { prepTick++; rescheduleDeparture() }
+
+    /** 알람 편집에서 '경로 시간 계획 열기': 그 경로를 불러와 메인 화면(시간 계획)으로 */
+    fun openRouteTimePlan(a: com.daitday.subwayalarm.data.AlarmItem) {
+        favFor(a)?.let { applyFavorite(it) }
+        if (!planByArrival) setPlanMode(true)
+        screen = Screen.Main
     }
 
     /** 경로·내 기록·아침 준비가 바뀌면 모든 알람 시각을 다시 계산해서 다시 예약 */
@@ -434,8 +495,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun newAlarmDraft(): com.daitday.subwayalarm.data.AlarmItem = withComputed(
         com.daitday.subwayalarm.data.AlarmItem(
             id = System.currentTimeMillis(),
-            targetMinute = if (planMinute >= 0) planMinute else 9 * 60,
-            bufferMin = bufferMinutes,
+            // 지금 내 경로가 저장된 경로와 같으면 그 저장 경로를 씀
+            favoriteId = favoriteForCurrent()?.id,
             sound = wakeSound, soundName = wakeSoundName,
         )
     )
@@ -563,7 +624,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun newFavoriteForCurrent(starred: Boolean = false): Favorite? {
         if (plan.legs.isEmpty()) return null
         val now = System.currentTimeMillis()
-        return Favorite(now, "", "", "", plan = plan, starred = starred, savedAt = now)
+        return Favorite(
+            now, "", "", "", plan = plan, starred = starred, savedAt = now,
+            targetMinute = if (planByArrival && planMinute >= 0) planMinute else null,
+            bufferMin = bufferMinutes,
+        )
     }
 
     /** ⭐ 켜고 끄기 */
@@ -596,6 +661,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** @return 경로를 불러왔으면 true */
     fun applyFavorite(fav: Favorite): Boolean {
         updatePlan(fav.effectivePlan().legs)
+        fav.targetMinute?.let { t ->
+            planByArrival = true; prefs.planByArrival = true
+            planMinute = t; prefs.planMinuteOfDay = t
+        }
+        fav.bufferMin?.let { bufferMinutes = it; prefs.bufferMinutes = it }
         return journey != null
     }
 

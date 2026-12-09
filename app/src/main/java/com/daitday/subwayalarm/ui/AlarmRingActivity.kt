@@ -86,7 +86,11 @@ class AlarmRingActivity : ComponentActivity() {
                         Text(text, fontSize = 17.sp, color = AppColors.TextSecondary, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(48.dp))
                         if (isWake) {
-                            BigAction("☀️ 일어났어요", AppColors.Accent) { AlarmPlayer.stop(this@AlarmRingActivity); finish() }
+                            BigAction("☀️ 일어났어요", AppColors.Accent) {
+                                // 아침 준비 학습: 일어난 시각 기록 (테스트 알람 제외)
+                                if (alarmId != DepartureAlarm.TEST_ALARM_ID) com.daitday.subwayalarm.data.Prefs(this@AlarmRingActivity).recordWake()
+                                AlarmPlayer.stop(this@AlarmRingActivity); finish()
+                            }
                             Spacer(Modifier.height(14.dp))
                             OutlinedAction("😴 5분 뒤 다시") { DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt); finish() }
                         } else {

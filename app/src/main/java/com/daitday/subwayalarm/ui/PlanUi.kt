@@ -266,10 +266,21 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 .padding(14.dp),
         ) {
             if (byArrival) {
-                if (vm.routineMinutes > 0) {
-                    Text("⏰ ${hhmm(start.minusMinutes(vm.routineMinutes.toLong()))}에 일어나세요", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                val prep = vm.effectivePrepMinutes
+                // 핵심: 첫 수단을 몇 시에 타야 하는지
+                val firstRide = built.items.firstOrNull { it.kind == TimeItem.Kind.RIDE }
+                if (firstRide != null) {
+                    val boardAt = start.plusSeconds(
+                        built.items.takeWhile { it !== firstRide }.sumOf { built.itemSeconds(it, overrides) }.toLong()
+                    )
+                    Text(
+                        "${if (firstRide.isBus) "🚌" else "🚇"} ${hhmm(boardAt)}에 ${firstRide.label} 타기",
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    )
+                    Text("${firstRide.detail.substringBefore(" →")}에서", fontSize = 13.sp, color = AppColors.TextSecondary)
                 }
-                Text("🏠 ${hhmm(start)}에 집에서 나가세요", fontSize = if (vm.routineMinutes > 0) 17.sp else 20.sp, fontWeight = FontWeight.Bold)
+                Text("🏠 ${hhmm(start)}에 집에서 나가기", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (prep > 0) Text("⏰ ${hhmm(start.minusMinutes(prep.toLong()))}에 일어나기 (준비 ${prep}분)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 val left = java.time.Duration.between(now, start).toMinutes()
                 Text(
                     "🏁 ${hhmm(arrive)} 도착 (여유 ${buffer}분) · 총 ${formatDuration(total)}" + if (left in 0..720) " · 지금부터 ${left}분 뒤" else "",
@@ -282,13 +293,13 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         }
 
         // 아침 준비 (도착 목표 기준일 때)
-        if (byArrival && vm.routine.isNotEmpty()) {
-            var rt = start.minusMinutes(vm.routineMinutes.toLong())
+        if (byArrival && vm.effectiveRoutine.isNotEmpty()) {
+            var rt = start.minusMinutes(vm.effectivePrepMinutes.toLong())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(hhmm(rt), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
                 Text("⏰ 기상", fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
-            vm.routine.forEach { item ->
+            vm.effectiveRoutine.forEach { item ->
                 Row(
                     Modifier.fillMaxWidth().clickable { editingRoutine = item }.padding(vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -357,6 +368,13 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 Text(hhmm(arrive.plusMinutes(buffer.toLong())), fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(50.dp))
                 Text("📍 약속 시각 (여유 ${buffer}분)", fontSize = 14.sp, color = AppColors.TextSecondary)
             }
+            // 여유 시간도 이 경로의 시간 계획에 속함 (알람은 여기 값을 그대로 씀)
+            Text("🛟 여유 시간 (약속보다 일찍 도착)", fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 5, 10, 15, 20).forEach { m ->
+                    FilterChip(selected = buffer == m, onClick = { vm.setBuffer(m) }, label = { Text(if (m == 0) "없음" else "${m}분") })
+                }
+            }
 
             // 알람·아침 준비·여유 시간은 전용 '알람' 화면에서 설정
             Row(
@@ -369,7 +387,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("⏰ 기상·출발 알람 · 아침 준비 · 여유 시간", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("⏰ 이 경로로 알람 받기 · 아침 준비", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(vm.alarmSummary(), fontSize = 12.sp, color = AppColors.TextSecondary)
                 }
                 Text("설정 ▸", fontSize = 14.sp, color = AppColors.Lavender)
