@@ -76,11 +76,11 @@ fun FavoritesSection(
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        fav.name.ifBlank { "${fav.from} → ${fav.to}" },
+                        fav.title,
                         fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     val sub = buildString {
-                        if (fav.name.isNotBlank()) append("${fav.from} → ${fav.to}")
+                        if (fav.name.isNotBlank()) append(fav.summary)
                         val sch = fav.scheduleText()
                         if (sch.isNotEmpty()) { if (isNotEmpty()) append(" · "); append("⏰ $sch") }
                     }
@@ -138,7 +138,7 @@ fun FavoriteDialog(
         title = { Text(if (isNew) "즐겨찾기 추가" else "즐겨찾기 편집") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("${initial.from} → ${initial.to}", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(initial.summary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 OutlinedTextField(
                     value = name, onValueChange = { name = it.take(20) },
                     label = { Text("이름 (예: 출근, 퇴근)") }, singleLine = true,

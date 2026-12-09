@@ -97,7 +97,7 @@ object ReminderScheduler {
         )
         val n = NotificationCompat.Builder(context, CH_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_train)
-            .setContentTitle("${fav.name.ifBlank { "즐겨찾기" }}: ${fav.from} → ${fav.to}")
+            .setContentTitle(if (fav.name.isBlank()) fav.summary else "${fav.name}: ${fav.summary}")
             .setContentText("탭하면 바로 하차 알림 추적을 시작해요")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

@@ -1,11 +1,18 @@
 package com.daitday.subwayalarm.ui
 
 import android.app.Application
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.daitday.subwayalarm.data.BusApi
+import com.daitday.subwayalarm.data.BusLeg
+import com.daitday.subwayalarm.data.BusRouteInfo
+import com.daitday.subwayalarm.data.BusStop
 import com.daitday.subwayalarm.data.Favorite
+import com.daitday.subwayalarm.data.Journey
 import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.data.Route
 import com.daitday.subwayalarm.data.Station
@@ -14,6 +21,8 @@ import com.daitday.subwayalarm.tracking.AlarmPlayer
 import com.daitday.subwayalarm.tracking.ReminderScheduler
 import com.daitday.subwayalarm.tracking.TrackingService
 import com.daitday.subwayalarm.tracking.TrackingState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 enum class PickTarget { FROM, TO }
 
@@ -21,6 +30,7 @@ sealed interface Screen {
     data object Main : Screen
     /** [thenPickTo]: 출발역 선택 후 바로 도착역 선택으로 이어짐(경로 검색 흐름) */
     data class Pick(val target: PickTarget, val thenPickTo: Boolean = false) : Screen
+    data object Bus : Screen
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -35,6 +45,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var route by mutableStateOf<Route?>(null)
         private set
     var message by mutableStateOf<String?>(null)
+
+    /** 지하철 다음에 탈 버스 구간 */
+    var busLeg by mutableStateOf(prefs.busLeg)
+        private set
+
+    /** 지하철 + 버스를 합친 실제 추적 경로 */
+    val journey: Route? by derivedStateOf { Journey.build(route, busLeg) }
+
+    var apiKey by mutableStateOf(prefs.apiKey)
+        private set
+
+    // ---- 버스 검색 화면 상태 ----
+    var busQuery by mutableStateOf("")
+    var busResults by mutableStateOf<List<BusRouteInfo>>(emptyList())
+        private set
+    var busLoading by mutableStateOf(false)
+        private set
+    var busError by mutableStateOf<String?>(null)
+        private set
+    var busRoute by mutableStateOf<BusRouteInfo?>(null)
+        private set
+    var busStops by mutableStateOf<List<BusStop>>(emptyList())
+        private set
+    var busBoardIndex by mutableStateOf<Int?>(null)
+        private set
+    private var busJob: Job? = null
 
     var soundEnabled by mutableStateOf(prefs.soundEnabled)
 
@@ -89,7 +125,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun favoriteForCurrent(): Favorite? =
-        favorites.find { it.from == from?.name && it.to == to?.name }
+        favorites.find {
+            it.from == (from?.name ?: "") && it.to == (to?.name ?: "") &&
+                ((it.bus == null && busLeg == null) || (it.bus != null && it.bus.sameAs(busLeg)))
+        }
+
+    fun newFavoriteForCurrent(): Favorite? {
+        if (journey == null) return null
+        return Favorite(System.currentTimeMillis(), "", from?.name ?: "", to?.name ?: "", bus = busLeg)
+    }
 
     fun saveFavorite(fav: Favorite) {
         val exists = favorites.any { it.id == fav.id }
@@ -107,15 +151,102 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** @return 경로를 불러왔으면 true */
     fun applyFavorite(fav: Favorite): Boolean {
-        applyRecent(fav.from to fav.to)
-        return route != null && from?.name == fav.from && to?.name == fav.to
+        if (fav.from.isNotEmpty()) {
+            applyRecent(fav.from to fav.to)
+            if (route == null || from?.name != fav.from || to?.name != fav.to) return false
+        } else {
+            from = null; to = null
+            recomputeRoute(saveRecent = false, quiet = true)
+        }
+        setBus(fav.bus)
+        return journey != null
     }
+
+    private fun setBus(leg: BusLeg?) {
+        busLeg = leg
+        prefs.busLeg = leg
+    }
+
+    fun removeBusLeg() = setBus(null)
+
+    fun clearSubway() {
+        from = null; to = null
+        recomputeRoute(saveRecent = false, quiet = true)
+    }
+
+    fun saveApiKey(key: String) {
+        apiKey = key.trim()
+        prefs.apiKey = apiKey
+    }
+
+    // ---- 버스 검색 ----
+
+    fun openBusSearch() {
+        busRoute = null; busStops = emptyList(); busBoardIndex = null; busError = null
+        screen = Screen.Bus
+    }
+
+    fun searchBus() {
+        val q = busQuery.trim()
+        if (q.isEmpty()) return
+        busJob?.cancel()
+        busJob = viewModelScope.launch {
+            busLoading = true; busError = null; busResults = emptyList()
+            try {
+                busResults = BusApi.searchRoutes(apiKey, q)
+                if (busResults.isEmpty()) busError = "'$q' 버스를 찾지 못했어요"
+            } catch (e: Exception) {
+                busError = e.message ?: "버스 정보를 가져오지 못했어요"
+            } finally {
+                busLoading = false
+            }
+        }
+    }
+
+    fun openBusRoute(r: BusRouteInfo) {
+        busJob?.cancel()
+        busRoute = r; busStops = emptyList(); busBoardIndex = null; busError = null
+        busJob = viewModelScope.launch {
+            busLoading = true
+            try {
+                busStops = BusApi.stops(apiKey, r)
+                if (busStops.size < 2) busError = "정류장 정보를 찾지 못했어요"
+            } catch (e: Exception) {
+                busError = e.message ?: "정류장 정보를 가져오지 못했어요"
+            } finally {
+                busLoading = false
+            }
+        }
+    }
+
+    /** 노선 목록으로 돌아가기 */
+    fun closeBusRoute() {
+        busJob?.cancel()
+        busRoute = null; busStops = emptyList(); busBoardIndex = null; busError = null; busLoading = false
+    }
+
+    /** 첫 번째 탭 = 승차, 두 번째 탭(그 뒤 정류장) = 하차 */
+    fun pickBusStop(i: Int) {
+        val board = busBoardIndex
+        val r = busRoute ?: return
+        if (board == null || i <= board) {
+            busBoardIndex = i
+            return
+        }
+        setBus(BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, busStops.subList(board, i + 1).toList()))
+        screen = Screen.Main
+        closeBusRoute()
+    }
+
+    fun resetBusBoard() { busBoardIndex = null }
+
 
     fun clearRecent() {
         prefs.clearRecent(); recent = emptyList()
     }
 
     fun swap() {
+        if (busLeg != null) { setBus(null); message = "방향을 바꿔서 버스 구간은 지웠어요" }
         val f = from
         from = to; to = f
         recomputeRoute(saveRecent = true)
@@ -148,7 +279,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startTracking() {
-        val r = route ?: return
+        val r = journey ?: return
         TrackingService.start(getApplication<Application>(), r)
     }
 

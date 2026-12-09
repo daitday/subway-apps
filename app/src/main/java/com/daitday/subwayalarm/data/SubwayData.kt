@@ -22,6 +22,8 @@ data class Station(
     val lat: Double,
     val lon: Double,
     val lineIds: List<String>,
+    /** 버스 정류장이면 true (지하철역보다 좁은 반경으로 위치를 판단) */
+    val isBus: Boolean = false,
 )
 
 /** 경로 위의 한 역. [transferFrom]이 있으면 이 역에서 [line]으로 갈아탑니다. */
@@ -39,6 +41,17 @@ data class Route(val stops: List<RouteStop>) {
 
     /** i → i+1 구간을 달리는 노선 */
     fun segmentLine(i: Int): Line = stops[i + 1].transferFrom ?: stops[i + 1].line
+
+    /** i → i+1 구간이 지하철역 ↔ 버스 정류장 사이의 도보 이동인지 */
+    fun isWalk(i: Int): Boolean = stops[i].station.isBus != stops[i + 1].station.isBus
+
+    val subwayHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && !stops[it + 1].station.isBus }
+    val busHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && stops[it + 1].station.isBus }
+    val hasBus: Boolean get() = stops.any { it.station.isBus }
+
+    /** 내려야 하는 지점들: 지하철 → 버스로 갈아타는 지하철역, 그리고 최종 목적지 */
+    fun legEnds(): List<Int> =
+        (0 until stops.lastIndex).filter { isWalk(it) && !stops[it].station.isBus } + stops.lastIndex
 
     /** 출발역에서 처음 타는 노선의 진행 방향(첫 환승역 또는 도착역) */
     fun firstDirection(): Station {

@@ -26,7 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -196,12 +199,16 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             onShowSettings = { showSettings = true },
             onShowInfo = { showInfo = true },
             onEditFavorite = { fav ->
-                val f = vm.from; val t = vm.to
                 editingFavorite = when {
                     fav != null -> fav to false
-                    f != null && t != null -> Favorite(System.currentTimeMillis(), "", f.name, t.name) to true
-                    else -> null
+                    else -> vm.newFavoriteForCurrent()?.let { it to true }
                 }
+            },
+            onAddBus = {
+                if (vm.apiKey.isBlank()) {
+                    vm.message = "먼저 메뉴 → 설정에서 공공데이터포털 인증키를 입력해 주세요"
+                    showSettings = true
+                } else vm.openBusSearch()
             },
             onStartFavorite = { fav -> if (vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING) },
         )
@@ -218,6 +225,10 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                 onFindNearby = { requestThen(PendingAction.FIND_NEARBY) },
                 findingNearby = findingNearby,
             )
+        }
+        is Screen.Bus -> {
+            BackHandler { if (vm.busRoute != null) vm.closeBusRoute() else vm.screen = Screen.Main }
+            BusScreen(vm, onBack = { vm.screen = Screen.Main })
         }
     }
 
@@ -275,12 +286,13 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     var transfer by remember { mutableStateOf(vm.alertTransfer) }
     var estimate by remember { mutableStateOf(vm.estimateWhenNoGps) }
     var sec by remember { mutableFloatStateOf(vm.secondsPerStation.toFloat()) }
+    var key by remember { mutableStateOf(vm.apiKey) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("알림 설정") },
+        title = { Text("설정") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 SwitchRow("종착 2정거장 전 알림", two) { two = it }
                 SwitchRow("종착 1정거장 전 알림", one) { one = it }
                 SwitchRow("환승역 직전 알림", transfer) { transfer = it }
@@ -290,11 +302,20 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                     Text("역당 평균 ${sec.toInt() / 60}분 ${sec.toInt() % 60}초", fontSize = 14.sp)
                     Slider(value = sec, onValueChange = { sec = it }, valueRange = 60f..240f, steps = 11)
                 }
+                Text("버스 정보", fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                OutlinedTextField(
+                    value = key, onValueChange = { key = it.trim() },
+                    label = { Text("공공데이터포털 인증키") },
+                    placeholder = { Text("일반 인증키(Decoding)") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                Text("이 휴대폰에만 저장돼요.", fontSize = 12.sp, color = AppColors.TextSecondary)
             }
         },
         confirmButton = {
             TextButton(onClick = {
                 vm.setAlerts(two, one, transfer, estimate, sec.toInt())
+                vm.saveApiKey(key)
                 onDismiss()
             }) { Text("저장") }
         },
@@ -317,10 +338,11 @@ private fun InfoDialog(data: SubwayData, onDismiss: () -> Unit) {
         title = { Text("지하철역 알람") },
         text = {
             Text(
-                "GPS로 현재 위치에서 가장 가까운 경로상의 역을 찾아 종착역 2역 전·1역 전·도착 시 알려줍니다.\n\n" +
+                "GPS로 현재 위치에서 가장 가까운 경로상의 역을 찾아 종착역 2역 전·1역 전·도착 시 알려줍니다. 지하철에서 내린 뒤 버스(서울·경기)까지 이어서 추적할 수 있어요.\n\n" +
                     "• 지하 구간에서는 GPS가 약해 Wi-Fi·기지국 위치를 함께 쓰고, 그래도 잡히지 않으면 경과 시간으로 위치를 추정해요.\n" +
                     "• 수도권 ${data.lines.size}개 노선, ${data.stations.size}개 역 지원\n\n" +
-                    "역 데이터: © OpenStreetMap contributors (ODbL 1.0), korea-mcp 프로젝트 가공본",
+                    "역 데이터: © OpenStreetMap contributors (ODbL 1.0), korea-mcp 프로젝트 가공본\n" +
+                    "버스 데이터: 서울특별시, 경기도 (공공데이터포털)",
                 fontSize = 14.sp,
             )
         },

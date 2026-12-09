@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -58,17 +59,20 @@ fun RouteDiagram(route: Route, currentIndex: Int?, modifier: Modifier = Modifier
                 val a = pos(i)
                 val b = pos(i + 1)
                 val passed = currentIndex != null && i < currentIndex
-                val color = if (passed) AppColors.Passed else Color(route.segmentLine(i).color)
-                val stroke = 5f * px
+                val walk = route.isWalk(i)
+                val color = if (passed) AppColors.Passed else if (walk) AppColors.Outline else Color(route.segmentLine(i).color)
+                val stroke = if (walk) 3f * px else 5f * px
+                // 지하철역 ↔ 버스 정류장 도보 구간은 점선
+                val dash = if (walk) PathEffect.dashPathEffect(floatArrayOf(6f * px, 6f * px)) else null
                 if (a.y == b.y) {
-                    drawLine(color, a, b, strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(color, a, b, strokeWidth = stroke, cap = StrokeCap.Round, pathEffect = dash)
                 } else {
                     val dir = if ((i / perRow) % 2 == 0) 1f else -1f
                     val path = Path().apply {
                         moveTo(a.x, a.y)
                         cubicTo(a.x + bulge * dir * 1.3f, a.y, b.x + bulge * dir * 1.3f, b.y, b.x, b.y)
                     }
-                    drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round))
+                    drawPath(path, color, style = Stroke(width = stroke, cap = StrokeCap.Round, pathEffect = dash))
                 }
             }
 
@@ -89,7 +93,7 @@ fun RouteDiagram(route: Route, currentIndex: Int?, modifier: Modifier = Modifier
                         drawCircle(Color.White, radius = 11f * px, center = p)
                         drawCircle(if (passed && !isCurrent) AppColors.Passed else lineColor, radius = 8.5f * px, center = p)
                     }
-                    isTransfer -> {
+                    isTransfer && !stop.station.isBus -> {
                         drawCircle(Color.White, radius = 8f * px, center = p)
                         drawCircle(Color(stop.transferFrom!!.color), radius = 8f * px, center = p, style = Stroke(2.5f * px))
                         drawCircle(lineColor, radius = 4f * px, center = p)

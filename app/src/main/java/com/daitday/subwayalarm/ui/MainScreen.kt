@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
@@ -42,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.daitday.subwayalarm.data.Favorite
+import com.daitday.subwayalarm.data.Journey
 import com.daitday.subwayalarm.data.Line
 import com.daitday.subwayalarm.data.Station
 import com.daitday.subwayalarm.tracking.TrackingSnapshot
@@ -70,9 +73,12 @@ fun MainScreen(
     onShowInfo: () -> Unit,
     onEditFavorite: (Favorite?) -> Unit,
     onStartFavorite: (Favorite) -> Unit,
+    onAddBus: () -> Unit,
 ) {
     val route = vm.route
-    val trackingThisRoute = route != null && tracking.stationNames == route.stops.map { it.station.name }
+    val journey = vm.journey
+    val busLeg = vm.busLeg
+    val trackingThisRoute = journey != null && tracking.stationNames == journey.stops.map { it.station.name }
     val isActive = tracking.active && trackingThisRoute
     val currentIndex = if (trackingThisRoute && (tracking.active || tracking.arrived)) tracking.currentIndex else null
 
@@ -107,7 +113,7 @@ fun MainScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (route != null) {
+                if (journey != null) {
                     Row(
                         Modifier
                             .border(BorderStroke(1.5.dp, AppColors.Outline), RoundedCornerShape(50))
@@ -115,13 +121,20 @@ fun MainScreen(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Default.DirectionsSubway, null, Modifier.size(20.dp))
+                        Icon(if (route != null) Icons.Default.DirectionsSubway else Icons.Default.DirectionsBus, null, Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("환승 ${route.transfers}회, ${route.stationCount}역", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            buildString {
+                                append("환승 ${journey.transfers}회")
+                                if (journey.subwayHops > 0) append(", ${journey.subwayHops}역")
+                                if (journey.busHops > 0) append(" + 버스 ${journey.busHops}")
+                            },
+                            fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                        )
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (route != null) {
+                if (journey != null) {
                     val fav = vm.favoriteForCurrent()
                     IconButton(onClick = { onEditFavorite(fav) }) {
                         Icon(
@@ -166,10 +179,43 @@ fun MainScreen(
                 vm.screen = Screen.Pick(PickTarget.TO)
             }
 
-            if (route != null) {
-                if (currentIndex != null) TrackingStatus(route.stops[currentIndex].station.name, route.stops.lastIndex - currentIndex, tracking)
+            // 버스 구간
+            if (busLeg != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("버스", color = AppColors.TextSecondary, fontSize = 18.sp, modifier = Modifier.width(60.dp))
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .border(BorderStroke(1.5.dp, AppColors.Button), RoundedCornerShape(20.dp))
+                            .clickable(enabled = !isActive, onClick = onAddBus)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LineBadge(Journey.busLine(busLeg), 28.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("${busLeg.stops.size - 1}정류장", color = AppColors.TextSecondary, fontSize = 15.sp)
+                            Spacer(Modifier.weight(1f))
+                            if (!isActive) {
+                                IconButton(onClick = vm::removeBusLeg, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Default.Close, "버스 구간 삭제", tint = AppColors.TextSecondary)
+                                }
+                            }
+                        }
+                        Text("${busLeg.board.name} → ${busLeg.alight.name}", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+                    }
+                }
+            } else if (!isActive) {
+                TextButton(onClick = onAddBus, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.DirectionsBus, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (route != null) "+ 내린 뒤 탈 버스 추가" else "+ 버스만 타는 경로 만들기", fontSize = 16.sp)
+                }
+            }
+
+            if (journey != null) {
+                if (currentIndex != null) TrackingStatus(journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking)
                 Spacer(Modifier.height(4.dp))
-                RouteDiagram(route, currentIndex)
+                RouteDiagram(journey, currentIndex)
             } else {
                 Text(
                     "‘경로 검색’에서 출발역과 종착역을 고르면\n경로와 남은 역 수를 보여드려요.",
@@ -181,7 +227,7 @@ fun MainScreen(
         when {
             tracking.alarmRinging -> BigButton("알람 끄기", Icons.Default.NotificationsOff, Color(0xFFD14343)) { vm.stopAlarm() }
             isActive -> BigButton("추적 중지", Icons.Default.Stop, Color(0xFF5B5868)) { vm.stopTracking() }
-            else -> BigButton("추적 시작", Icons.Default.PlayArrow, AppColors.Accent, enabled = route != null, onClick = onStartTracking)
+            else -> BigButton("추적 시작", Icons.Default.PlayArrow, AppColors.Accent, enabled = journey != null, onClick = onStartTracking)
         }
 
         OutlinedButton(
@@ -218,7 +264,7 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit) {
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.Menu, "메뉴", Modifier.size(30.dp)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("알림 설정") }, onClick = { menu = false; onShowSettings() })
+                DropdownMenuItem(text = { Text("설정 (알림·버스 인증키)") }, onClick = { menu = false; onShowSettings() })
                 DropdownMenuItem(text = { Text("앱 정보 / 데이터 출처") }, onClick = { menu = false; onShowInfo() })
             }
         }
@@ -287,7 +333,7 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot)
             .padding(14.dp),
     ) {
         Text(
-            if (remaining == 0) "도착했어요: $current" else "현재 $current · ${remaining}역 남음",
+            if (remaining == 0) "도착했어요: $current" else "현재 $current · ${remaining}정거장 남음",
             fontSize = 18.sp, fontWeight = FontWeight.Bold,
         )
         Text(gps, color = AppColors.TextSecondary, fontSize = 14.sp)

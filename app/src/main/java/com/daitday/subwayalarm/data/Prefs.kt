@@ -57,6 +57,15 @@ class Prefs(context: Context) {
 
     fun clearRecent() = saveRecent(emptyList())
 
+    /** 공공데이터포털 인증키 (기기에만 저장) */
+    var apiKey: String
+        get() = sp.getString("apiKey", "") ?: ""
+        set(v) = sp.edit().putString("apiKey", v.trim()).apply()
+
+    var busLeg: BusLeg?
+        get() = sp.getString("busLeg", null)?.let { runCatching { BusLeg.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+        set(v) = sp.edit().putString("busLeg", v?.toJson()?.toString()).apply()
+
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
 
     fun saveFavorites(list: List<Favorite>) {

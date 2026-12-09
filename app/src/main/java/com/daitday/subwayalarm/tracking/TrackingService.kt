@@ -16,7 +16,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.data.Route
-import com.daitday.subwayalarm.data.SubwayData
+import com.daitday.subwayalarm.data.Journey
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -82,12 +82,7 @@ class TrackingService : Service() {
     }
 
     private fun startTracking(intent: Intent) {
-        val data = SubwayData.get(this)
-        val r = data.restoreRoute(
-            intent.getStringArrayListExtra(EXTRA_NAMES).orEmpty(),
-            intent.getStringArrayListExtra(EXTRA_LINES).orEmpty(),
-            intent.getStringArrayListExtra(EXTRA_TRANSFERS).orEmpty(),
-        )
+        val r = Journey.decode(intent.getStringExtra(EXTRA_ROUTE))
         if (r == null || !hasLocationPermission()) {
             stopSelfSafely()
             return
@@ -148,42 +143,57 @@ class TrackingService : Service() {
 
         // 추적 알림 갱신
         val text = if (remaining == 0) "도착: ${r.to.name}"
-        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}역 남음"
+        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 남음"
         NotificationManagerCompat.from(this).let { nm ->
             if (Notifications.canPost(this)) {
                 try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text)) } catch (_: SecurityException) {}
             }
         }
 
-        // 하차 알림 (가장 가까운 단계부터 확인하고, 건너뛴 이전 단계는 함께 처리)
+        // 하차 알림: 다음에 내려야 할 지점(지하철→버스 환승역 또는 최종 목적지) 기준
+        val legEnd = r.legEnds().firstOrNull { it >= idx } ?: r.stops.lastIndex
+        val rem = legEnd - idx
+        val isFinal = legEnd == r.stops.lastIndex
+        val target = r.stops[legEnd].station
+        val unit = if (target.isBus) "정류장" else "역"
+        val k = "leg$legEnd"
         when {
-            remaining == 0 && firedAlerts.add("arrive") -> {
-                firedAlerts += listOf("one", "two")
-                Notifications.alert(this, "${r.to.name}역 도착!", "지금 내리세요. 알림을 눌러 알람을 끌 수 있어요.", arrival = true)
-                AlarmPlayer.arrival(this, sound)
-                finishAfterArrival()
+            rem == 0 && firedAlerts.add("$k-0") -> {
+                firedAlerts += listOf("$k-1", "$k-2")
+                if (isFinal) {
+                    Notifications.alert(this, "${target.name} 도착!", "지금 내리세요. 알림을 눌러 알람을 끌 수 있어요.", arrival = true)
+                    AlarmPlayer.arrival(this, sound)
+                    finishAfterArrival()
+                } else {
+                    val next = r.stops[legEnd + 1]
+                    Notifications.alert(
+                        this, "${target.name}역에서 내리세요",
+                        "${next.station.name} 정류장에서 ${next.line.short}번 버스로 갈아타세요", arrival = false,
+                    )
+                    AlarmPlayer.short(this, sound)
+                }
                 return
             }
-            remaining == 1 && prefs.alertOneBefore && firedAlerts.add("one") -> {
-                firedAlerts += "two"
-                Notifications.alert(this, "다음 역이 ${r.to.name}입니다", "내릴 준비를 하세요 (현재 $current)", arrival = false)
+            rem == 1 && prefs.alertOneBefore && firedAlerts.add("$k-1") -> {
+                firedAlerts += "$k-2"
+                Notifications.alert(this, "다음 ${unit}은 ${target.name}입니다", "내릴 준비를 하세요 (현재 $current)", arrival = false)
                 AlarmPlayer.short(this, sound)
                 return
             }
-            remaining == 2 && prefs.alertTwoBefore && firedAlerts.add("two") -> {
-                Notifications.alert(this, "${r.to.name}까지 2정거장", "현재 $current · 곧 도착합니다", arrival = false)
+            rem == 2 && prefs.alertTwoBefore && firedAlerts.add("$k-2") -> {
+                Notifications.alert(this, "${target.name}까지 2정거장", "현재 $current · 곧 도착합니다", arrival = false)
                 AlarmPlayer.short(this, sound)
                 return
             }
         }
 
-        // 환승역 직전 알림
+        // 지하철 노선끼리 갈아타는 환승역 직전 알림
         if (prefs.alertTransfer) {
             val next = idx + 1
             if (next < r.stops.lastIndex) {
                 val stop = r.stops[next]
                 val from = stop.transferFrom
-                if (from != null && firedAlerts.add("transfer-$next")) {
+                if (from != null && !stop.station.isBus && firedAlerts.add("transfer-$next")) {
                     Notifications.alert(
                         this, "다음 역 ${stop.station.name}에서 환승",
                         "${from.name} → ${stop.line.name}으로 갈아타세요", arrival = false,
@@ -233,9 +243,7 @@ class TrackingService : Service() {
     companion object {
         const val ACTION_START = "com.daitday.subwayalarm.START"
         const val ACTION_STOP = "com.daitday.subwayalarm.STOP"
-        private const val EXTRA_NAMES = "names"
-        private const val EXTRA_LINES = "lines"
-        private const val EXTRA_TRANSFERS = "transfers"
+        private const val EXTRA_ROUTE = "route"
         private const val LOCATION_INTERVAL_MS = 5_000L
         private const val LOCATION_MIN_INTERVAL_MS = 2_000L
         private const val TICK_MS = 10_000L
@@ -243,9 +251,7 @@ class TrackingService : Service() {
         fun start(context: Context, route: Route) {
             val intent = Intent(context, TrackingService::class.java)
                 .setAction(ACTION_START)
-                .putStringArrayListExtra(EXTRA_NAMES, ArrayList(route.stops.map { it.station.name }))
-                .putStringArrayListExtra(EXTRA_LINES, ArrayList(route.stops.map { it.line.id }))
-                .putStringArrayListExtra(EXTRA_TRANSFERS, ArrayList(route.stops.map { it.transferFrom?.id ?: "" }))
+                .putExtra(EXTRA_ROUTE, Journey.encode(route))
             ContextCompat.startForegroundService(context, intent)
         }
 

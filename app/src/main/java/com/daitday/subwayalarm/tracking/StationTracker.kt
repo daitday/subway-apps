@@ -35,13 +35,15 @@ class StationTracker(
         lastAccuracy = accuracy
         if (accuracy > MAX_USABLE_ACCURACY_M) return false
 
-        val radius = accuracy.toDouble().coerceIn(MIN_MATCH_RADIUS_M, MAX_MATCH_RADIUS_M)
         // 추정 상태라면 실제로 확인된 역부터 다시 찾아 추정을 바로잡습니다.
         val searchFrom = if (estimated) confirmedIndex else currentIndex
         var best = -1
         var bestDist = Double.MAX_VALUE
         for (i in searchFrom..lastIndex) {
             val st = route.stops[i].station
+            // 버스 정류장은 간격이 좁고 지상이라 GPS가 정확하므로 더 좁은 반경을 씁니다.
+            val radius = if (st.isBus) accuracy.toDouble().coerceIn(BUS_MIN_RADIUS_M, BUS_MAX_RADIUS_M)
+            else accuracy.toDouble().coerceIn(MIN_MATCH_RADIUS_M, MAX_MATCH_RADIUS_M)
             val d = SubwayData.distanceMeters(lat, lon, st.lat, st.lon)
             if (d <= radius && d < bestDist) { best = i; bestDist = d }
         }
@@ -77,5 +79,7 @@ class StationTracker(
         const val MAX_USABLE_ACCURACY_M = 2000f
         const val MIN_MATCH_RADIUS_M = 350.0
         const val MAX_MATCH_RADIUS_M = 900.0
+        const val BUS_MIN_RADIUS_M = 120.0
+        const val BUS_MAX_RADIUS_M = 300.0
     }
 }
