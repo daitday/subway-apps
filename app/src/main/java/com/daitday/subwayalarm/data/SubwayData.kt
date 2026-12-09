@@ -1,0 +1,223 @@
+package com.daitday.subwayalarm.data
+
+import android.content.Context
+import org.json.JSONObject
+import java.util.PriorityQueue
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+data class Line(
+    val id: String,
+    val name: String,
+    val short: String,
+    val color: Long,
+)
+
+data class Station(
+    val id: Int,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val lineIds: List<String>,
+)
+
+/** 경로 위의 한 역. [transferFrom]이 있으면 이 역에서 [line]으로 갈아탑니다. */
+data class RouteStop(
+    val station: Station,
+    val line: Line,
+    val transferFrom: Line? = null,
+)
+
+data class Route(val stops: List<RouteStop>) {
+    val transfers: Int get() = stops.count { it.transferFrom != null }
+    val stationCount: Int get() = stops.size - 1
+    val from: Station get() = stops.first().station
+    val to: Station get() = stops.last().station
+
+    /** i → i+1 구간을 달리는 노선 */
+    fun segmentLine(i: Int): Line = stops[i + 1].transferFrom ?: stops[i + 1].line
+
+    /** 출발역에서 처음 타는 노선의 진행 방향(첫 환승역 또는 도착역) */
+    fun firstDirection(): Station {
+        val firstTransfer = stops.indexOfFirst { it.transferFrom != null }
+        return if (firstTransfer > 0) stops[firstTransfer].station else to
+    }
+}
+
+class SubwayData private constructor(
+    val lines: Map<String, Line>,
+    val stations: List<Station>,
+    private val lineIndex: Map<String, Int>,
+    private val adjacency: Map<Int, List<Int>>,
+) {
+    private val byName = stations.associateBy { it.name }
+
+    fun station(name: String): Station? = byName[name]
+    fun line(id: String): Line? = lines[id]
+    fun linesOf(station: Station): List<Line> = station.lineIds.mapNotNull { lines[it] }
+
+    private fun node(stationId: Int, lineId: String) = stationId * NODE_STRIDE + lineIndex.getValue(lineId)
+    private fun nodeStation(node: Int) = node / NODE_STRIDE
+    private val lineByIndex = lineIndex.entries.associate { it.value to lines.getValue(it.key) }
+    private fun nodeLine(node: Int) = lineByIndex.getValue(node % NODE_STRIDE)
+
+    /** 역명 검색: 부분 일치 + 초성 검색(예: "ㄱㄴ" → 강남) */
+    fun search(query: String, limit: Int = 40): List<Station> {
+        val q = query.replace(" ", "").removeSuffix("역")
+        if (q.isEmpty()) return emptyList()
+        val isChosung = q.all { it in CHOSUNG }
+        return stations.asSequence()
+            .filter { st -> if (isChosung) chosung(st.name).contains(q) else st.name.contains(q) }
+            .sortedWith(compareBy<Station>({ !(if (isChosung) chosung(it.name) else it.name).startsWith(q) }, { it.name.length }, { it.name }))
+            .take(limit)
+            .toList()
+    }
+
+    fun nearest(lat: Double, lon: Double, count: Int = 8): List<Pair<Station, Double>> =
+        stations.map { it to distanceMeters(lat, lon, it.lat, it.lon) }
+            .sortedBy { it.second }
+            .take(count)
+
+    /**
+     * 다익스트라 최단 경로. 노드 = (역, 노선). 한 정거장 이동 비용 [RIDE_COST],
+     * 환승 비용 [TRANSFER_COST] (환승을 약 5정거장과 같게 취급).
+     */
+    fun findRoute(from: Station, to: Station): Route? {
+        if (from.id == to.id) return null
+        val dist = HashMap<Int, Int>()
+        val prev = HashMap<Int, Int>()
+        val pq = PriorityQueue<IntArray>(compareBy<IntArray> { it[0] })
+        for (l in from.lineIds) {
+            if (l !in lineIndex) continue
+            val n = node(from.id, l)
+            dist[n] = 0
+            pq.add(intArrayOf(0, n))
+        }
+        var end = -1
+        while (pq.isNotEmpty()) {
+            val (d, n) = pq.poll()!!.let { it[0] to it[1] }
+            if (d > (dist[n] ?: Int.MAX_VALUE)) continue
+            val st = nodeStation(n)
+            if (st == to.id) { end = n; break }
+            // 같은 노선으로 다음 역
+            adjacency[n]?.forEach { m ->
+                val nd = d + RIDE_COST
+                if (nd < (dist[m] ?: Int.MAX_VALUE)) { dist[m] = nd; prev[m] = n; pq.add(intArrayOf(nd, m)) }
+            }
+            // 같은 역에서 환승
+            for (l in stations[st].lineIds) {
+                if (l !in lineIndex) continue
+                val m = node(st, l)
+                if (m == n) continue
+                val nd = d + TRANSFER_COST
+                if (nd < (dist[m] ?: Int.MAX_VALUE)) { dist[m] = nd; prev[m] = n; pq.add(intArrayOf(nd, m)) }
+            }
+        }
+        if (end < 0) return null
+        val path = ArrayList<Int>()
+        var cur: Int? = end
+        while (cur != null) { path.add(cur); cur = prev[cur] }
+        path.reverse()
+
+        val stops = ArrayList<RouteStop>()
+        for (n in path) {
+            val st = stations[nodeStation(n)]
+            val line = nodeLine(n)
+            val last = stops.lastOrNull()
+            if (last != null && last.station.id == st.id) {
+                stops[stops.lastIndex] = RouteStop(st, line, transferFrom = last.transferFrom ?: last.line)
+            } else {
+                stops.add(RouteStop(st, line))
+            }
+        }
+        // 출발역의 노선은 실제로 처음 타는 노선으로 맞춤
+        if (stops.size >= 2) stops[0] = RouteStop(stops[0].station, stops[1].transferFrom ?: stops[1].line)
+        return Route(stops)
+    }
+
+    /** 저장해 둔 (역명, 노선, 환승 노선) 목록에서 경로를 복원합니다. */
+    fun restoreRoute(names: List<String>, lineIds: List<String>, transferIds: List<String>): Route? {
+        if (names.size < 2 || names.size != lineIds.size || names.size != transferIds.size) return null
+        val stops = names.indices.map { i ->
+            val st = station(names[i]) ?: return null
+            val line = line(lineIds[i]) ?: return null
+            RouteStop(st, line, transferIds[i].takeIf { it.isNotEmpty() }?.let { line(it) })
+        }
+        return Route(stops)
+    }
+
+    companion object {
+        private const val NODE_STRIDE = 64
+        const val RIDE_COST = 2
+        const val TRANSFER_COST = 10
+
+        @Volatile private var instance: SubwayData? = null
+
+        fun get(context: Context): SubwayData =
+            instance ?: synchronized(this) {
+                instance ?: load(context.applicationContext).also { instance = it }
+            }
+
+        private fun load(context: Context): SubwayData {
+            val text = context.assets.open("subway.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = JSONObject(text)
+
+            val lines = LinkedHashMap<String, Line>()
+            val lineIndex = HashMap<String, Int>()
+            val la = root.getJSONArray("lines")
+            for (i in 0 until la.length()) {
+                val o = la.getJSONObject(i)
+                val id = o.getString("id")
+                lines[id] = Line(id, o.getString("name"), o.getString("short"), parseColor(o.getString("color")))
+                lineIndex[id] = i
+            }
+
+            val sa = root.getJSONArray("stations")
+            val stations = (0 until sa.length()).map { i ->
+                val o = sa.getJSONObject(i)
+                val ls = o.getJSONArray("l")
+                Station(
+                    id = i,
+                    name = o.getString("n"),
+                    lat = o.getDouble("la"),
+                    lon = o.getDouble("lo"),
+                    lineIds = (0 until ls.length()).map { ls.getString(it) }.filter { it in lines },
+                )
+            }
+
+            val adjacency = HashMap<Int, MutableList<Int>>()
+            val ea = root.getJSONArray("edges")
+            for (i in 0 until ea.length()) {
+                val e = ea.getJSONArray(i)
+                val a = e.getInt(0)
+                val b = e.getInt(1)
+                val l = lineIndex[e.getString(2)] ?: continue
+                adjacency.getOrPut(a * NODE_STRIDE + l) { ArrayList(2) }.add(b * NODE_STRIDE + l)
+            }
+            return SubwayData(lines, stations, lineIndex, adjacency)
+        }
+
+        private fun parseColor(hex: String): Long {
+            val h = hex.removePrefix("#")
+            return 0xFF000000L or (h.toLongOrNull(16) ?: 0x888888L)
+        }
+
+        private const val CHOSUNG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+
+        fun chosung(s: String): String = buildString {
+            for (c in s) append(if (c in '가'..'힣') CHOSUNG[(c - '가') / 588] else c)
+        }
+
+        fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+            val r = 6_371_000.0
+            val dLat = Math.toRadians(lat2 - lat1)
+            val dLon = Math.toRadians(lon2 - lon1)
+            val a = sin(dLat / 2).pow(2) +
+                cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+            return 2 * r * asin(sqrt(a))
+        }
+    }
+}

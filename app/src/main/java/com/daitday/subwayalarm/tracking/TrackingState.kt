@@ -1,0 +1,27 @@
+package com.daitday.subwayalarm.tracking
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class TrackingSnapshot(
+    val active: Boolean = false,
+    /** 추적 중인 경로의 역 이름 목록(화면의 경로와 같은지 확인용) */
+    val stationNames: List<String> = emptyList(),
+    val currentIndex: Int = 0,
+    val estimated: Boolean = false,
+    val accuracy: Float? = null,
+    val arrived: Boolean = false,
+    val alarmRinging: Boolean = false,
+    val hasFix: Boolean = false,
+)
+
+/** 서비스와 화면이 함께 보는 추적 상태 */
+object TrackingState {
+    private val _state = MutableStateFlow(TrackingSnapshot())
+    val state: StateFlow<TrackingSnapshot> = _state.asStateFlow()
+
+    fun update(transform: (TrackingSnapshot) -> TrackingSnapshot) {
+        _state.value = transform(_state.value)
+    }
+}

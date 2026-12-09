@@ -1,0 +1,69 @@
+package com.daitday.subwayalarm.data
+
+import android.content.Context
+import org.json.JSONArray
+
+/** 간단한 설정 / 최근 검색 저장소 */
+class Prefs(context: Context) {
+    private val sp = context.applicationContext.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE)
+
+    var soundEnabled: Boolean
+        get() = sp.getBoolean("sound", true)
+        set(v) = sp.edit().putBoolean("sound", v).apply()
+
+    var alertTwoBefore: Boolean
+        get() = sp.getBoolean("alert2", true)
+        set(v) = sp.edit().putBoolean("alert2", v).apply()
+
+    var alertOneBefore: Boolean
+        get() = sp.getBoolean("alert1", true)
+        set(v) = sp.edit().putBoolean("alert1", v).apply()
+
+    var alertTransfer: Boolean
+        get() = sp.getBoolean("alertTransfer", true)
+        set(v) = sp.edit().putBoolean("alertTransfer", v).apply()
+
+    /** GPS가 잡히지 않는 지하 구간에서 경과 시간으로 위치를 추정할지 */
+    var estimateWhenNoGps: Boolean
+        get() = sp.getBoolean("estimate", true)
+        set(v) = sp.edit().putBoolean("estimate", v).apply()
+
+    /** 시간 추정에 쓰는 역당 평균 소요 시간(초) */
+    var secondsPerStation: Int
+        get() = sp.getInt("secPerStation", 120)
+        set(v) = sp.edit().putInt("secPerStation", v).apply()
+
+    var lastFrom: String?
+        get() = sp.getString("lastFrom", null)
+        set(v) = sp.edit().putString("lastFrom", v).apply()
+
+    var lastTo: String?
+        get() = sp.getString("lastTo", null)
+        set(v) = sp.edit().putString("lastTo", v).apply()
+
+    fun recent(): List<Pair<String, String>> {
+        val arr = JSONArray(sp.getString("recent", "[]"))
+        return (0 until arr.length()).mapNotNull {
+            val p = arr.getString(it).split("|")
+            if (p.size == 2) p[0] to p[1] else null
+        }
+    }
+
+    fun addRecent(from: String, to: String): List<Pair<String, String>> {
+        val list = (listOf(from to to) + recent().filterNot { it.first == from && it.second == to }).take(MAX_RECENT)
+        saveRecent(list)
+        return list
+    }
+
+    fun clearRecent() = saveRecent(emptyList())
+
+    private fun saveRecent(list: List<Pair<String, String>>) {
+        val arr = JSONArray()
+        list.forEach { arr.put("${it.first}|${it.second}") }
+        sp.edit().putString("recent", arr.toString()).apply()
+    }
+
+    companion object {
+        const val MAX_RECENT = 15
+    }
+}

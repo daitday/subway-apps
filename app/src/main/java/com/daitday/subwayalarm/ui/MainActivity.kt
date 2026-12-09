@@ -1,0 +1,272 @@
+package com.daitday.subwayalarm.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.daitday.subwayalarm.data.SubwayData
+import com.daitday.subwayalarm.tracking.Notifications
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        Notifications.createChannels(this)
+        setContent {
+            SubwayTheme {
+                Box(Modifier.fillMaxSize().background(AppColors.Background).safeDrawingPadding()) {
+                    App(vm, onExit = {
+                        vm.stopTracking()
+                        finishAndRemoveTask()
+                    })
+                }
+            }
+        }
+    }
+}
+
+private enum class PendingAction { NONE, START_TRACKING, FIND_NEARBY }
+
+@Composable
+private fun App(vm: AppViewModel, onExit: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tracking by vm.tracking.collectAsStateWithLifecycle()
+    var showRecent by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
+    var findingNearby by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf(PendingAction.NONE) }
+
+    fun hasLocation() =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("MissingPermission")
+    fun findNearby() {
+        findingNearby = true
+        scope.launch {
+            try {
+                val client = LocationServices.getFusedLocationProviderClient(context)
+                val loc = client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token).await()
+                    ?: client.lastLocation.await()
+                if (loc == null) vm.message = "현재 위치를 가져오지 못했어요. 잠시 후 다시 시도하세요."
+                else vm.nearby = vm.data.nearest(loc.latitude, loc.longitude)
+            } catch (e: Exception) {
+                vm.message = "위치를 가져오지 못했어요: ${e.message}"
+            } finally {
+                findingNearby = false
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val action = pending
+        pending = PendingAction.NONE
+        if (!hasLocation()) {
+            vm.message = "위치 권한이 있어야 현재 역을 알 수 있어요"
+            return@rememberLauncherForActivityResult
+        }
+        when (action) {
+            PendingAction.START_TRACKING -> {
+                if (!Notifications.canPost(context)) vm.message = "알림 권한이 꺼져 있으면 하차 알림이 화면에 표시되지 않아요"
+                vm.startTracking()
+            }
+            PendingAction.FIND_NEARBY -> findNearby()
+            PendingAction.NONE -> Unit
+        }
+    }
+
+    fun requestThen(action: PendingAction) {
+        val perms = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (action == PendingAction.START_TRACKING && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        val missing = perms.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
+            when (action) {
+                PendingAction.START_TRACKING -> vm.startTracking()
+                PendingAction.FIND_NEARBY -> findNearby()
+                PendingAction.NONE -> Unit
+            }
+        } else {
+            pending = action
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    LaunchedEffect(vm.message) {
+        vm.message?.let {
+            Toast.makeText(context, it, Toast.LENGTH_LONG).show()
+            vm.message = null
+        }
+    }
+
+    when (val s = vm.screen) {
+        is Screen.Main -> MainScreen(
+            vm = vm,
+            tracking = tracking,
+            onStartTracking = { requestThen(PendingAction.START_TRACKING) },
+            onExit = onExit,
+            onShowRecent = { showRecent = true },
+            onShowSettings = { showSettings = true },
+            onShowInfo = { showInfo = true },
+        )
+        is Screen.Pick -> {
+            BackHandler { vm.screen = Screen.Main }
+            SearchScreen(
+                vm = vm,
+                target = s.target,
+                onBack = { vm.screen = Screen.Main },
+                onPicked = { st ->
+                    vm.select(s.target, st, partial = s.thenPickTo && s.target == PickTarget.FROM)
+                    vm.screen = if (s.thenPickTo && s.target == PickTarget.FROM) Screen.Pick(PickTarget.TO) else Screen.Main
+                },
+                onFindNearby = { requestThen(PendingAction.FIND_NEARBY) },
+                findingNearby = findingNearby,
+            )
+        }
+    }
+
+    if (showRecent) RecentDialog(vm) { showRecent = false }
+    if (showSettings) SettingsDialog(vm) { showSettings = false }
+    if (showInfo) InfoDialog(vm.data) { showInfo = false }
+}
+
+@Composable
+private fun RecentDialog(vm: AppViewModel, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("최근 검색") },
+        text = {
+            if (vm.recent.isEmpty()) Text("최근 검색한 경로가 없어요")
+            else LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                items(vm.recent) { pair ->
+                    Text(
+                        "${pair.first}  →  ${pair.second}",
+                        fontSize = 18.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { vm.applyRecent(pair); onDismiss() }
+                            .padding(vertical = 12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+        dismissButton = {
+            if (vm.recent.isNotEmpty()) TextButton(onClick = { vm.clearRecent() }) { Text("기록 삭제") }
+        },
+    )
+}
+
+@Composable
+private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
+    var two by remember { mutableStateOf(vm.alertTwoBefore) }
+    var one by remember { mutableStateOf(vm.alertOneBefore) }
+    var transfer by remember { mutableStateOf(vm.alertTransfer) }
+    var estimate by remember { mutableStateOf(vm.estimateWhenNoGps) }
+    var sec by remember { mutableFloatStateOf(vm.secondsPerStation.toFloat()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("알림 설정") },
+        text = {
+            Column {
+                SwitchRow("종착 2정거장 전 알림", two) { two = it }
+                SwitchRow("종착 1정거장 전 알림", one) { one = it }
+                SwitchRow("환승역 직전 알림", transfer) { transfer = it }
+                Text("도착 시에는 항상 알람이 울려요.", fontSize = 13.sp, color = AppColors.TextSecondary)
+                SwitchRow("GPS가 안 잡히면 시간으로 추정", estimate) { estimate = it }
+                if (estimate) {
+                    Text("역당 평균 ${sec.toInt() / 60}분 ${sec.toInt() % 60}초", fontSize = 14.sp)
+                    Slider(value = sec, onValueChange = { sec = it }, valueRange = 60f..240f, steps = 11)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                vm.setAlerts(two, one, transfer, estimate, sec.toInt())
+                onDismiss()
+            }) { Text("저장") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun SwitchRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun InfoDialog(data: SubwayData, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("지하철역 알람") },
+        text = {
+            Text(
+                "GPS로 현재 위치에서 가장 가까운 경로상의 역을 찾아 종착역 2역 전·1역 전·도착 시 알려줍니다.\n\n" +
+                    "• 지하 구간에서는 GPS가 약해 Wi-Fi·기지국 위치를 함께 쓰고, 그래도 잡히지 않으면 경과 시간으로 위치를 추정해요.\n" +
+                    "• 수도권 ${data.lines.size}개 노선, ${data.stations.size}개 역 지원\n\n" +
+                    "역 데이터: © OpenStreetMap contributors (ODbL 1.0), korea-mcp 프로젝트 가공본",
+                fontSize = 14.sp,
+            )
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("확인") } },
+    )
+}
