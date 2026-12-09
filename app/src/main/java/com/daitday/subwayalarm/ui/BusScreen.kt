@@ -105,15 +105,20 @@ private fun RouteSearch(vm: AppViewModel) {
 private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
     val board = vm.busBoardIndex
     val stops = vm.busStops
-    // 지하철 하차역 근처 정류장을 표시하고 그 위치로 스크롤
+    // 기준 지하철역(전: 출발역, 후: 도착역) 근처 정류장을 모두 표시합니다. 도로 양쪽(양방향) 정류장이 다 나와요.
     val anchor = vm.busAnchor
-    val nearIndex = remember(stops, anchor) {
-        if (anchor == null) -1
-        else stops.indices.minByOrNull { SubwayData.distanceMeters(anchor.lat, anchor.lon, stops[it].lat, stops[it].lon) }
-            ?.takeIf { SubwayData.distanceMeters(anchor.lat, anchor.lon, stops[it].lat, stops[it].lon) < 500 } ?: -1
+    val nearSet = remember(stops, anchor) {
+        if (anchor == null) emptySet()
+        else stops.indices.filter { SubwayData.distanceMeters(anchor.lat, anchor.lon, stops[it].lat, stops[it].lon) < 500 }.toSet()
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(nearIndex) { if (nearIndex > 2) listState.scrollToItem(nearIndex - 2) }
+    // 승차를 고르기 전/후에 맞춰 다음 '근처' 정류장으로 스크롤
+    LaunchedEffect(nearSet, board) {
+        val target = if (board == null) {
+            if (vm.busPickBefore) null else nearSet.minOrNull()
+        } else nearSet.filter { it > board }.minOrNull()
+        if (target != null && target > 2) listState.animateScrollToItem(target - 2)
+    }
 
     Row(
         Modifier.fillMaxWidth().background(AppColors.Card, RoundedCornerShape(16.dp)).padding(14.dp),
@@ -122,8 +127,8 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
         LineBadge(busBadge(route), 28.dp)
         Spacer(Modifier.width(10.dp))
         Text(
-            if (board == null) "① 탈 정류장을 누르세요" + if (!vm.busPickBefore && anchor != null) " (🚇 표시 근처)" else ""
-            else "② 내릴 정류장을 누르세요" + (if (vm.busPickBefore && anchor != null) " (🚇 표시 근처)" else "") + "\n승차: ${stops[board].name}",
+            if (board == null) "① 탈 정류장을 누르세요" + (if (!vm.busPickBefore && anchor != null) "\n🚇 표시 중 가는 방향 쪽 정류장" else "")
+            else "② 내릴 정류장을 누르세요" + (if (vm.busPickBefore && anchor != null) "\n승차 아래쪽의 🚇 표시 정류장" else "") + "\n승차: ${stops[board].name}",
             fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
         )
         if (board != null) TextButton(onClick = vm::resetBusBoard) { Text("다시") }
@@ -138,7 +143,9 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
                     modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 )
             }
-            val disabled = board != null && i < board
+            // 탈 정류장보다 위쪽은 '종점 지나서'로 고를 수 있게 흐리게만 표시
+            val beforeBoard = board != null && i < board
+            val disabled = false
             val selected = board == i
             Row(
                 Modifier
@@ -149,19 +156,20 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier.size(12.dp).background(if (disabled) AppColors.Passed else Color(route.color), RoundedCornerShape(50)),
+                    Modifier.size(12.dp).background(if (beforeBoard) AppColors.Passed else Color(route.color), RoundedCornerShape(50)),
                 )
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         st.name, fontSize = 17.sp,
-                        color = if (disabled) AppColors.Passed else AppColors.TextPrimary,
+                        color = if (beforeBoard) AppColors.TextSecondary else AppColors.TextPrimary,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                     )
                     val sub = listOfNotNull(
                         st.no?.let { "정류장 번호 $it" },
-                        if (i == nearIndex) "🚇 ${anchor?.name}역 근처" else null,
-                        if (selected) "승차" else null,
+                        if (i in nearSet) "🚇 ${anchor?.name}역 근처" else null,
+                        if (selected) "승차 (다시 누르면 취소)" else null,
+                        if (beforeBoard) "종점 지나서" else null,
                     ).joinToString(" · ")
                     if (sub.isNotEmpty()) Text(sub, color = AppColors.TextSecondary, fontSize = 13.sp)
                 }

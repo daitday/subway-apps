@@ -253,11 +253,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun pickBusStop(i: Int) {
         val board = busBoardIndex
         val r = busRoute ?: return
-        if (board == null || i <= board) {
+        if (board == null) {
             busBoardIndex = i
             return
         }
-        val leg = BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, busStops.subList(board, i + 1).toList())
+        if (i == board) { busBoardIndex = null; return } // 같은 정류장을 다시 누르면 승차 선택 취소
+        val stops = if (i > board) {
+            busStops.subList(board, i + 1).toList()
+        } else {
+            // 탈 정류장보다 위(앞)를 고르면 종점을 지나 한 바퀴 더 가는 것으로 봅니다.
+            val first = busStops.first(); val last = busStops.last()
+            val skipFirst = SubwayData.distanceMeters(first.lat, first.lon, last.lat, last.lon) < 150
+            busStops.subList(board, busStops.size) + busStops.subList(if (skipFirst) 1 else 0, i + 1)
+        }
+        if (stops.size < 2) return
+        val leg = BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, stops)
         if (busPickBefore) updateBusBefore(leg) else setBus(leg)
         screen = Screen.Main
         closeBusRoute()
