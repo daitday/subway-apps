@@ -142,7 +142,7 @@ fun MainScreen(
                         modifier = Modifier.weight(1f),
                     )
                 } else Spacer(Modifier.weight(1f))
-                if (vm.plan.legs.isNotEmpty()) {
+                if (vm.plan.legs.isNotEmpty() && vm.draft == null) {
                     val saved = vm.favoriteForCurrent()
                     // 💾 저장: 처음이면 저장, 이미 저장됐으면 이름·알림 편집
                     IconButton(onClick = { if (saved != null) onEditFavorite(saved) else onSaveCurrent(false) }) {
@@ -170,12 +170,15 @@ fun MainScreen(
                         tint = AppColors.Lavender, modifier = Modifier.size(26.dp),
                     )
                 }
-                IconButton(onClick = vm::reversePlan, enabled = !isActive && vm.plan.legs.isNotEmpty()) {
+                IconButton(onClick = vm::reversePlan, enabled = !isActive && vm.editingPlan.legs.isNotEmpty()) {
                     Icon(Icons.Default.SwapVert, "방향 뒤집기(퇴근길)", tint = AppColors.Lavender, modifier = Modifier.size(26.dp))
                 }
             }
 
             PlanLegList(vm, editable = !isActive, onAddBus = onAddBus)
+
+            // 편집했으면: [되돌리기] [적용] (적용해야 시간·알람이 이 경로로 다시 계산·저장됨)
+            if (vm.draft != null) DraftBar(vm)
 
             if (journey != null) {
                 if (currentIndex != null) {
@@ -546,4 +549,33 @@ private fun ScheduleLine(t: TrackingSnapshot) {
         if (s >= 0) " · 약속까지 여유 ${s / 60}분" else " · 약속에 ${(-s + 59) / 60}분 늦을 수 있어요"
     } ?: ""
     Text(text + slack, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (t.slackSec != null && t.slackSec < 0) Color(0xFFFF8A80) else color)
+}
+
+@Composable
+private fun DraftBar(vm: AppViewModel) {
+    val saved = vm.favoriteForCurrent()
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(Color(0x33FFB74D), RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("✏️ 경로를 바꿨어요 (아직 적용 전)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "아래 시간표는 미리보기예요. [적용]을 누르면 첫 탑승·집 나설 시각·기상 시각과 알람을 이 경로로 다시 계산해서 저장해요." +
+                (saved?.let { " 저장한 '${it.title}'에도 함께 저장돼요." } ?: ""),
+            fontSize = 13.sp, color = AppColors.TextSecondary,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = vm::discardDraft, modifier = Modifier.weight(1f).height(50.dp),
+                border = BorderStroke(1.dp, AppColors.Outline), shape = RoundedCornerShape(16.dp),
+            ) { Text("되돌리기", color = AppColors.TextPrimary) }
+            Button(
+                onClick = vm::applyDraft, modifier = Modifier.weight(1.4f).height(50.dp), shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
+            ) { Text("✓ 적용", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        }
+    }
 }

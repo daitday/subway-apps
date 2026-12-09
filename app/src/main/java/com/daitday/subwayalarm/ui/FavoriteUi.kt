@@ -118,25 +118,6 @@ fun FavoriteDialog(
     val context = LocalContext.current
     var name by remember { mutableStateOf(initial.name) }
     var starred by remember { mutableStateOf(initial.starred) }
-    var reminder by remember { mutableStateOf(initial.reminder) }
-    var days by remember { mutableIntStateOf(initial.days) }
-    var hour by remember { mutableIntStateOf(initial.hour) }
-    var minute by remember { mutableIntStateOf(initial.minute) }
-    var pickingTime by remember { mutableStateOf(false) }
-
-    if (pickingTime) {
-        val state = rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = false)
-        AlertDialog(
-            onDismissRequest = { pickingTime = false },
-            title = { Text("알림 시각") },
-            text = { TimePicker(state = state) },
-            confirmButton = {
-                TextButton(onClick = { hour = state.hour; minute = state.minute; pickingTime = false }) { Text("확인") }
-            },
-            dismissButton = { TextButton(onClick = { pickingTime = false }) { Text("취소") } },
-        )
-        return
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -155,47 +136,12 @@ fun FavoriteDialog(
                     Text("즐겨찾기 (메인 화면에 표시)", Modifier.weight(1f))
                     Switch(checked = starred, onCheckedChange = { starred = it })
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Alarm, null, Modifier.size(20.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("매일 같은 시간에 알림", Modifier.weight(1f))
-                    Switch(checked = reminder, onCheckedChange = { reminder = it })
-                }
-                if (reminder) {
-                    OutlinedButton(onClick = { pickingTime = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            (if (hour < 12) "오전 " else "오후 ") + "%d:%02d".format(if (hour % 12 == 0) 12 else hour % 12, minute),
-                            fontSize = 20.sp,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Favorite.DAY_LABELS.forEachIndexed { i, label ->
-                            val bit = 1 shl i
-                            FilterChip(
-                                selected = days and bit != 0,
-                                onClick = { days = days xor bit },
-                                label = { Text(label, fontSize = 13.sp) },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    Text(
-                        "알림을 누르면 앱이 열리면서 바로 추적을 시작해요.",
-                        color = AppColors.TextSecondary, fontSize = 13.sp,
-                    )
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !ReminderScheduler.canExact(context)) {
-                        TextButton(onClick = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))
-                            )
-                        }) { Text("정확한 시각에 알리려면 '알람 및 리마인더' 허용하기") }
-                    }
-                }
+                Text("⏰ 알람은 메인 화면 [⏰ 알람]에서 이 경로를 골라 만들어요. 시각은 경로의 약속 시각으로 자동 계산돼요.", fontSize = 12.sp, color = AppColors.TextSecondary)
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(initial.copy(name = name.trim(), reminder = reminder && days != 0, hour = hour, minute = minute, days = days, starred = starred))
+                onSave(initial.copy(name = name.trim(), reminder = false, starred = starred))
             }) { Text("저장") }
         },
         dismissButton = {

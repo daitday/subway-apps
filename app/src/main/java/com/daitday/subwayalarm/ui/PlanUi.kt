@@ -59,7 +59,7 @@ fun PlanLegList(
     editable: Boolean,
     onAddBus: (insertIndex: Int, editLegId: Long?) -> Unit,
 ) {
-    val legs = vm.plan.legs
+    val legs = vm.editingPlan.legs
     var editingWalk by remember { mutableStateOf<PlanLeg.Walk?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -89,7 +89,7 @@ fun PlanLegList(
                     is PlanLeg.Walk -> {
                         Text("🚶", fontSize = 20.sp, modifier = Modifier.width(36.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(leg.label.ifBlank { vm.plan.defaultWalkLabel(i) }, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(leg.label.ifBlank { vm.editingPlan.defaultWalkLabel(i) }, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                             Text("걷기 ${leg.minutes}분", fontSize = 13.sp, color = AppColors.TextSecondary)
                         }
                     }
@@ -138,7 +138,7 @@ fun PlanLegList(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AddChip("🚶 걷기", Modifier.weight(1f)) {
                     val id = vm.addWalk()
-                    editingWalk = vm.plan.legs.firstOrNull { it.id == id } as? PlanLeg.Walk
+                    editingWalk = vm.editingPlan.legs.firstOrNull { it.id == id } as? PlanLeg.Walk
                 }
                 AddChip("🚌 버스", Modifier.weight(1f)) { onAddBus(legs.size, null) }
                 AddChip("🚇 지하철", Modifier.weight(1f)) { vm.startAddSubway() }
@@ -446,7 +446,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         )
     }
     editingWalkId?.let { id ->
-        val w = vm.plan.legs.firstOrNull { it.id == id } as? PlanLeg.Walk
+        val w = vm.editingPlan.legs.firstOrNull { it.id == id } as? PlanLeg.Walk
         if (w != null) WalkDialog(
             initialLabel = w.label, initialMinutes = w.minutes,
             onSave = { label, min -> vm.updateWalk(id, label, min); editingWalkId = null },

@@ -88,6 +88,7 @@ fun SavedScreen(
                     items(list, key = { it.id }) { fav ->
                         SavedRow(
                             fav = fav,
+                            hasAlarm = vm.alarms.any { it.enabled && it.favoriteId == fav.id },
                             enabled = !vm.tracking.value.active,
                             onLoad = { vm.applyFavorite(fav); onBack() },
                             onStart = { onStart(fav) },
@@ -153,6 +154,7 @@ private fun EmptyText(text: String) {
 @Composable
 private fun SavedRow(
     fav: Favorite,
+    hasAlarm: Boolean,
     enabled: Boolean,
     onLoad: () -> Unit,
     onStart: () -> Unit,
@@ -191,7 +193,8 @@ private fun SavedRow(
                     fontSize = 13.sp, color = AppColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 val meta = listOfNotNull(
-                    fav.scheduleText().takeIf { it.isNotEmpty() }?.let { "⏰ $it" },
+                    if (hasAlarm) "⏰ 알람 있음" else null,
+                    fav.targetMinute?.let { "📍 약속 %02d:%02d".format(it / 60, it % 60) },
                     "저장 " + Instant.ofEpochMilli(fav.savedAt).atZone(ZoneId.systemDefault()).toLocalDate().let { "${it.monthValue}/${it.dayOfMonth}" },
                 ).joinToString(" · ")
                 Text(meta, fontSize = 12.sp, color = AppColors.TextSecondary)
@@ -205,7 +208,7 @@ private fun SavedRow(
             TextButton(onClick = onEdit) {
                 Icon(Icons.Default.Edit, null, Modifier.size(16.dp), tint = AppColors.TextSecondary)
                 Spacer(Modifier.width(4.dp))
-                Text("이름·알림", fontSize = 13.sp, color = AppColors.TextSecondary)
+                Text("이름", fontSize = 13.sp, color = AppColors.TextSecondary)
             }
             TextButton(onClick = onDelete) {
                 Icon(Icons.Default.Delete, null, Modifier.size(16.dp), tint = Color(0xFFFF8A80))

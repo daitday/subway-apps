@@ -57,8 +57,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var plan by mutableStateOf(prefs.plan ?: migrateLegacy())
         private set
 
-    /** 계획으로 만든 경로 + 소요 시간 표 */
-    val built: BuiltPlan by derivedStateOf { plan.build(data) }
+    /**
+     * 편집 중인 경로(아직 적용 전). null = 바뀐 것 없음.
+     * 구간을 추가·수정하면 여기에 쌓이고, [적용]을 눌러야 [plan]에 확정되어 시간·알람이 다시 계산돼요.
+     */
+    var draft by mutableStateOf<Plan?>(null)
+        private set
+
+    /** 화면에 보이는 경로: 편집 중이면 편집본(미리보기), 아니면 확정된 경로 */
+    val editingPlan: Plan get() = draft ?: plan
+
+    /** 계획으로 만든 경로 + 소요 시간 표 (편집 중이면 미리보기) */
+    val built: BuiltPlan by derivedStateOf { (draft ?: plan).build(data) }
 
     /** 추적에 쓰는 전체 경로 */
     val journey: Route? get() = built.route
@@ -79,32 +89,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         rescheduleDeparture()
     }
 
-    fun clearPlan() = updatePlan(emptyList())
+    fun clearPlan() { draft = null; updatePlan(emptyList()) }
 
-    fun removeLeg(id: Long) = updatePlan(plan.legs.filterNot { it.id == id })
+    /** 구간 편집은 편집본(draft)에만 반영 */
+    private fun editLegs(legs: List<PlanLeg>) {
+        val p = Plan(legs)
+        draft = if (p.signature() == plan.signature()) null else p
+        built.problems.firstOrNull()?.let { message = it }
+    }
+
+    /**
+     * [적용]: 편집본을 확정 → 시간 계획·첫 탑승·기상 시각·모든 알람을 이 경로 기준으로 다시 추정하고 저장.
+     * 저장한 경로를 불러와 고친 거라면 그 저장 경로에도 같이 저장.
+     */
+    fun applyDraft() {
+        val d = draft ?: return
+        val saved = favoriteForCurrent()   // 편집 전 경로와 같은 저장 경로
+        if (saved != null) {
+            favorites = favorites.map { if (it.id == saved.id) it.copy(plan = d) else it }
+            prefs.saveFavorites(favorites)
+        }
+        draft = null
+        updatePlan(d.legs)
+        message = if (saved != null) "적용했어요 · '${saved.title}'에도 저장하고 시간·알람을 다시 계산했어요"
+        else "적용했어요 · 이 경로 기준으로 시간·알람을 다시 계산했어요"
+    }
+
+    /** [되돌리기]: 편집 전 경로로 */
+    fun discardDraft() { draft = null }
+
+    fun removeLeg(id: Long) = editLegs(editingPlan.legs.filterNot { it.id == id })
 
     fun moveLeg(id: Long, delta: Int) {
-        val list = plan.legs.toMutableList()
+        val list = editingPlan.legs.toMutableList()
         val i = list.indexOfFirst { it.id == id }
         val j = i + delta
         if (i < 0 || j !in list.indices) return
         list.add(j, list.removeAt(i))
-        updatePlan(list)
+        editLegs(list)
     }
 
     fun addWalk(): Long {
-        val leg = PlanLeg.Walk(PlanLeg.newId(), if (plan.legs.isEmpty()) "집 → 정류장" else "걷기", 5)
-        updatePlan(plan.legs + leg)
+        val leg = PlanLeg.Walk(PlanLeg.newId(), if (editingPlan.legs.isEmpty()) "집 → 정류장" else "걷기", 5)
+        editLegs(editingPlan.legs + leg)
         return leg.id
     }
 
     fun updateWalk(id: Long, label: String, minutes: Int) =
-        updatePlan(plan.legs.map { if (it.id == id) PlanLeg.Walk(id, label, minutes) else it })
+        editLegs(editingPlan.legs.map { if (it.id == id) PlanLeg.Walk(id, label, minutes) else it })
 
     /** 출발·도착을 뒤집음 (퇴근길). 버스 구간은 반대 방향 정류장이 달라서 지웁니다. */
     fun reversePlan() {
-        val hadBus = plan.legs.any { it is PlanLeg.Bus }
-        updatePlan(plan.legs.reversed().mapNotNull {
+        val hadBus = editingPlan.legs.any { it is PlanLeg.Bus }
+        editLegs(editingPlan.legs.reversed().mapNotNull {
             when (it) {
                 is PlanLeg.Subway -> PlanLeg.Subway(it.id, it.to, it.from)
                 is PlanLeg.Bus -> null
@@ -156,15 +193,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun setSubway(from: String, to: String) {
         val editId = subwayEditLegId
-        val firstSubway = plan.legs.indexOfFirst { it is PlanLeg.Subway }
+        val firstSubway = editingPlan.legs.indexOfFirst { it is PlanLeg.Subway }
         val legs = when {
-            editId != null -> plan.legs.map { if (it.id == editId) PlanLeg.Subway(editId, from, to) else it }
+            editId != null -> editingPlan.legs.map { if (it.id == editId) PlanLeg.Subway(editId, from, to) else it }
             subwayReplaceFirst && firstSubway >= 0 ->
-                plan.legs.mapIndexed { i, l -> if (i == firstSubway) PlanLeg.Subway(l.id, from, to) else l }
-            else -> plan.legs + PlanLeg.Subway(PlanLeg.newId(), from, to)
+                editingPlan.legs.mapIndexed { i, l -> if (i == firstSubway) PlanLeg.Subway(l.id, from, to) else l }
+            else -> editingPlan.legs + PlanLeg.Subway(PlanLeg.newId(), from, to)
         }
         subwayEditLegId = null
-        updatePlan(legs)
+        editLegs(legs)
     }
 
     fun applyRecent(pair: Pair<String, String>) {
@@ -180,7 +217,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var busInsertIndex = 0
     private var busEditLegId: Long? = null
 
-    fun openBusSearch(insertIndex: Int = plan.legs.size, editLegId: Long? = null) {
+    fun openBusSearch(insertIndex: Int = editingPlan.legs.size, editLegId: Long? = null) {
         busInsertIndex = insertIndex
         busEditLegId = editLegId
         busRoute = null; busStops = emptyList(); busBoardIndex = null; busAlightIndex = null; busError = null
@@ -190,7 +227,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 정류장 목록에서 🚇 '근처' 표시의 기준 역: 버스 바로 앞 지하철의 도착역, 없으면 바로 뒤 지하철의 출발역 */
     val busAnchor: Station?
         get() {
-            val legs = plan.legs
+            val legs = editingPlan.legs
             val pos = busEditLegId?.let { id -> legs.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: busInsertIndex
             for (i in (pos - 1) downTo 0) {
                 val l = legs.getOrNull(i)
@@ -209,7 +246,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 버스 화면 제목 등에 쓰는 표시: 지하철 타기 전 버스인지 */
     val busPickBefore: Boolean
         get() {
-            val legs = plan.legs
+            val legs = editingPlan.legs
             val pos = busEditLegId?.let { id -> legs.indexOfFirst { it.id == id } }?.takeIf { it >= 0 } ?: busInsertIndex
             return legs.drop(pos).any { it is PlanLeg.Subway } && legs.take(pos).none { it is PlanLeg.Subway }
         }
@@ -313,9 +350,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val stops = selectedBusStops() ?: return
         val leg = BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, stops)
         val editId = busEditLegId
-        updatePlan(
-            if (editId != null) plan.legs.map { if (it.id == editId) PlanLeg.Bus(editId, leg) else it }
-            else plan.legs.toMutableList().apply { add(busInsertIndex.coerceIn(0, size), PlanLeg.Bus(PlanLeg.newId(), leg)) }
+        editLegs(
+            if (editId != null) editingPlan.legs.map { if (it.id == editId) PlanLeg.Bus(editId, leg) else it }
+            else editingPlan.legs.toMutableList().apply { add(busInsertIndex.coerceIn(0, size), PlanLeg.Bus(PlanLeg.newId(), leg)) }
         )
         screen = Screen.Main
         closeBusRoute()
@@ -554,6 +591,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 알람의 경로와 약속 시각을 지금 계획으로 불러옴 (추적·계획 대비 비교용) */
     fun applyAlarm(id: Long) {
         val a = alarms.firstOrNull { it.id == id } ?: return
+        draft = null
         updatePlan(planFor(a).legs)
         planByArrival = true; prefs.planByArrival = true
         planMinute = a.targetMinute; prefs.planMinuteOfDay = a.targetMinute
@@ -610,8 +648,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 즐겨찾기 ----------
 
-    var favorites by mutableStateOf(prefs.favorites())
+    var favorites by mutableStateOf(migrateFavoriteReminders())
         private set
+
+    /**
+     * 예전 '저장한 경로의 매일 같은 시간 알림'을 없애고,
+     * 약속 시각이 있는 경로는 같은 요일의 경로 기반 알람(출발 알림)으로 옮김.
+     */
+    private fun migrateFavoriteReminders(): List<Favorite> {
+        val list = prefs.favorites()
+        val withReminder = list.filter { it.reminder }
+        if (withReminder.isEmpty()) return list
+        val app = getApplication<Application>()
+        var moved = 0
+        val alarmsNow = prefs.alarms.toMutableList()
+        for (f in withReminder) {
+            ReminderScheduler.cancel(app, f.id)
+            if (f.targetMinute != null && alarmsNow.none { it.favoriteId == f.id }) {
+                alarmsNow += com.daitday.subwayalarm.data.AlarmItem(
+                    id = System.currentTimeMillis() + moved, favoriteId = f.id, days = f.days,
+                    wakeOn = false, departOn = true, name = f.name,
+                )
+                moved++
+            }
+        }
+        prefs.alarms = alarmsNow
+        val cleaned = list.map { if (it.reminder) it.copy(reminder = false) else it }
+        prefs.saveFavorites(cleaned)
+        message = if (moved > 0) "예전 '매일 알림' ${moved}개를 경로 기반 알람으로 옮겼어요"
+        else "예전 '매일 알림'을 정리했어요. 알람 화면에서 경로로 다시 만들어 주세요"
+        return cleaned
+    }
 
     /** 즐겨찾기 알림을 눌러 앱이 열렸을 때 자동으로 추적을 시작할 즐겨찾기 id */
     var pendingAutoStart by mutableStateOf<Long?>(null)
@@ -660,6 +727,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** @return 경로를 불러왔으면 true */
     fun applyFavorite(fav: Favorite): Boolean {
+        draft = null
         updatePlan(fav.effectivePlan().legs)
         fav.targetMinute?.let { t ->
             planByArrival = true; prefs.planByArrival = true
@@ -677,6 +745,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val tracking = TrackingState.state
 
     fun startTracking() {
+        // 적용 안 한 편집이 있으면 먼저 적용
+        if (draft != null) applyDraft()
         if (journey == null) { message = "탈 구간(버스·지하철)을 먼저 추가해 주세요"; return }
         TrackingService.start(getApplication<Application>(), plan)
     }
@@ -691,4 +761,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** GPS가 첫 승차 지점을 못 잡을 때 직접 승차 확인 */
     fun boarded() = TrackingService.boarded(getApplication<Application>())
+
+    init {
+        // 모든 상태가 준비된 뒤: 알람 시각을 지금 경로·기록 기준으로 맞추고 다시 예약
+        rescheduleDeparture()
+    }
 }
