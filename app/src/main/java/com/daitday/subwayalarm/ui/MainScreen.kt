@@ -79,6 +79,7 @@ fun MainScreen(
     onShowRecent: () -> Unit,
     onShowSettings: () -> Unit,
     onShowInfo: () -> Unit,
+    onShowHelp: () -> Unit,
     onEditFavorite: (Favorite?) -> Unit,
     onStartFavorite: (Favorite) -> Unit,
     onAddBus: (insertIndex: Int, editLegId: Long?) -> Unit,
@@ -95,7 +96,7 @@ fun MainScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Header(onShowSettings, onShowInfo)
+        Header(onShowSettings, onShowInfo, onShowHelp)
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
@@ -194,7 +195,7 @@ fun MainScreen(
 }
 
 @Composable
-private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit) {
+private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -214,8 +215,9 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit) {
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.Menu, "메뉴", Modifier.size(30.dp)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("설정 (알림·버스 인증키)") }, onClick = { menu = false; onShowSettings() })
-                DropdownMenuItem(text = { Text("앱 정보 / 데이터 출처") }, onClick = { menu = false; onShowInfo() })
+                DropdownMenuItem(text = { Text("❓ 도움말") }, onClick = { menu = false; onShowHelp() })
+                DropdownMenuItem(text = { Text("⚙ 설정") }, onClick = { menu = false; onShowSettings() })
+                DropdownMenuItem(text = { Text("📄 라이선스 · 개인정보") }, onClick = { menu = false; onShowInfo() })
             }
         }
     }

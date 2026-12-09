@@ -31,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -52,6 +54,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.daitday.subwayalarm.data.Favorite
 import com.daitday.subwayalarm.data.SubwayData
+import com.daitday.subwayalarm.tracking.DepartureAlarm
 import com.daitday.subwayalarm.tracking.Notifications
 import com.daitday.subwayalarm.tracking.ReminderScheduler
 import com.google.android.gms.location.LocationServices
@@ -97,6 +100,10 @@ class MainActivity : ComponentActivity() {
 
     /** 즐겨찾기 알림에서 열린 경우 자동 추적 시작 예약 */
     private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(DepartureAlarm.EXTRA_START_PLAN, false) == true) {
+            vm.pendingStartPlan = true
+            intent.removeExtra(DepartureAlarm.EXTRA_START_PLAN)
+        }
         if (intent?.getBooleanExtra(ReminderScheduler.EXTRA_AUTO_START, false) == true) {
             val id = intent.getLongExtra(ReminderScheduler.EXTRA_FAVORITE_ID, -1)
             if (id >= 0) vm.pendingAutoStart = id
@@ -192,6 +199,15 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         if (!tracking.active && vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING)
     }
 
+    // '지금 나가세요' 출발 알림을 눌러 들어온 경우: 알람 끄고 현재 계획으로 추적 시작
+    LaunchedEffect(vm.pendingStartPlan) {
+        if (!vm.pendingStartPlan) return@LaunchedEffect
+        vm.pendingStartPlan = false
+        vm.stopAlarm()
+        vm.screen = Screen.Main
+        if (!tracking.active && vm.journey != null) requestThen(PendingAction.START_TRACKING)
+    }
+
     LaunchedEffect(vm.message) {
         vm.message?.let {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
@@ -207,7 +223,8 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             onExit = onExit,
             onShowRecent = { showRecent = true },
             onShowSettings = { showSettings = true },
-            onShowInfo = { showInfo = true },
+            onShowInfo = { vm.screen = Screen.About },
+            onShowHelp = { vm.screen = Screen.Help },
             onEditFavorite = { fav ->
                 editingFavorite = when {
                     fav != null -> fav to false
@@ -234,6 +251,14 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                 onFindNearby = { requestThen(PendingAction.FIND_NEARBY) },
                 findingNearby = findingNearby,
             )
+        }
+        is Screen.Help -> {
+            BackHandler { vm.screen = Screen.Main }
+            HelpScreen(onBack = { vm.screen = Screen.Main })
+        }
+        is Screen.About -> {
+            BackHandler { vm.screen = Screen.Main }
+            AboutScreen(onBack = { vm.screen = Screen.Main })
         }
         is Screen.Bus -> {
             BackHandler { if (vm.busRoute != null) vm.closeBusRoute() else vm.screen = Screen.Main }
@@ -290,50 +315,64 @@ private fun RecentDialog(vm: AppViewModel, onDismiss: () -> Unit) {
 
 @Composable
 private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
-    var two by remember { mutableStateOf(vm.alertTwoBefore) }
-    var one by remember { mutableStateOf(vm.alertOneBefore) }
-    var transfer by remember { mutableStateOf(vm.alertTransfer) }
-    var estimate by remember { mutableStateOf(vm.estimateWhenNoGps) }
-    var sec by remember { mutableFloatStateOf(vm.secondsPerStation.toFloat()) }
+    var level by remember { mutableStateOf(vm.alertLevel) }
     var key by remember { mutableStateOf(vm.apiKey) }
     var keyGg by remember { mutableStateOf(vm.apiKeyGyeonggi) }
+    var showKeys by remember { mutableStateOf(vm.hasBusKey) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("설정") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                SwitchRow("종착 2정거장 전 알림", two) { two = it }
-                SwitchRow("종착 1정거장 전 알림", one) { one = it }
-                SwitchRow("환승역 직전 알림", transfer) { transfer = it }
-                Text("도착 시에는 항상 알람이 울려요.", fontSize = 13.sp, color = AppColors.TextSecondary)
-                SwitchRow("GPS가 안 잡히면 시간으로 추정", estimate) { estimate = it }
-                if (estimate) {
-                    Text("역당 평균 ${sec.toInt() / 60}분 ${sec.toInt() % 60}초", fontSize = 14.sp)
-                    Slider(value = sec, onValueChange = { sec = it }, valueRange = 60f..240f, steps = 11)
+                Text("내릴 곳 미리 알림", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                listOf(
+                    2 to "2정거장 전부터 (2·1정거장 전 + 도착)",
+                    1 to "1정거장 전 (1정거장 전 + 도착)",
+                    0 to "도착할 때만",
+                ).forEach { (v, label) ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { level = v }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = level == v, onClick = { level = v })
+                        Text(label, fontSize = 15.sp)
+                    }
                 }
-                Text("버스 정보", fontSize = 15.sp, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
-                OutlinedTextField(
-                    value = key, onValueChange = { key = it.trim() },
-                    label = { Text("서울 버스 인증키") },
-                    placeholder = { Text("서울특별시_노선정보조회 서비스") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = keyGg, onValueChange = { keyGg = it.trim() },
-                    label = { Text("경기 버스 인증키") },
-                    placeholder = { Text("경기도_버스노선 조회") },
-                    singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                )
                 Text(
-                    "한쪽만 넣으면 그 키로 서울·경기를 모두 조회해요. Encoding/Decoding 키 둘 다 돼요. 이 휴대폰에만 저장돼요.",
+                    "환승 안내와 GPS가 약할 때 시간 추정은 자동이에요. 소리는 메인 화면 🔊 버튼으로 켜고 꺼요.",
                     fontSize = 12.sp, color = AppColors.TextSecondary,
                 )
+
+                Row(
+                    Modifier.fillMaxWidth().clickable { showKeys = !showKeys }.padding(top = 14.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("버스 정보 인증키", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(if (vm.hasBusKey) "입력됨 " else "", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    Text(if (showKeys) "▲" else "▼", color = AppColors.TextSecondary)
+                }
+                if (showKeys) {
+                    OutlinedTextField(
+                        value = key, onValueChange = { key = it.trim() },
+                        label = { Text("서울 버스 인증키") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = keyGg, onValueChange = { keyGg = it.trim() },
+                        label = { Text("경기 버스 인증키 (같으면 비워두기)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    )
+                    Text(
+                        "공공데이터포털 일반 인증키. 받는 방법은 메뉴 → 도움말을 보세요. 이 휴대폰에만 저장돼요.",
+                        fontSize = 12.sp, color = AppColors.TextSecondary,
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                vm.setAlerts(two, one, transfer, estimate, sec.toInt())
+                vm.setAlertLevel(level)
                 vm.saveApiKeys(key, keyGg)
                 onDismiss()
             }) { Text("저장") }

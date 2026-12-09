@@ -1,0 +1,179 @@
+package com.daitday.subwayalarm.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** 제목 + 본문 줄들로 된 도움말/문서 한 덩어리 */
+private data class DocSection(val title: String, val lines: List<String>)
+
+@Composable
+private fun DocScreen(title: String, intro: String?, sections: List<DocSection>, onBack: () -> Unit, expandable: Boolean) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+            Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+            if (intro != null) item { Text(intro, fontSize = 15.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(vertical = 4.dp)) }
+            items(sections) { sec ->
+                var open by remember { mutableStateOf(!expandable) }
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(AppColors.Card, RoundedCornerShape(18.dp))
+                        .clickable(enabled = expandable) { open = !open }
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(sec.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (expandable) Text(if (open) "▲" else "▼", color = AppColors.TextSecondary)
+                    }
+                    if (open) sec.lines.forEach { Text(it, fontSize = 15.sp, lineHeight = 22.sp) }
+                }
+            }
+            item { Text(" ", modifier = Modifier.padding(bottom = 24.dp)) }
+        }
+    }
+}
+
+// ============================ 도움말 ============================
+
+@Composable
+fun HelpScreen(onBack: () -> Unit) {
+    DocScreen(
+        title = "도움말",
+        intro = "약속에 늦지 않도록 ① 경로를 만들고 ② 나갈 시각을 알려주고 ③ 이동 중에는 내릴 곳을 알려주는 앱이에요. 항목을 누르면 펼쳐져요.",
+        expandable = true,
+        onBack = onBack,
+        sections = listOf(
+            DocSection("🚀 3단계로 시작하기", listOf(
+                "1. '내 경로'에서 [+ 걷기] [+ 버스] [+ 지하철]로 집에서 목적지까지 구간을 순서대로 추가해요.",
+                "2. '시간 계획'에서 [도착 목표 기준]을 고르고 약속 시각을 정해요. → '🏠 몇 시에 나가세요'가 나와요.",
+                "3. [🔔 출발 알림]을 켜요. 시간이 되면 '지금 나가세요' 알람이 울리고, 누르면 바로 추적이 시작돼요.",
+            )),
+            DocSection("🗺 경로 만들기", listOf(
+                "• 구간은 개수 제한 없이 원하는 순서로 넣을 수 있어요. 예) 걷기 → 버스 → 지하철 → 걷기",
+                "• 구간을 누르면 수정, ↑↓로 순서 변경, ✕로 삭제해요.",
+                "• 지하철은 탈 역과 내릴 역만 고르면 환승 경로는 자동으로 찾아요.",
+                "• 탈 것 사이에 걷기를 넣지 않으면 환승 걷기 시간을 거리로 자동 추정해요.",
+                "• 위쪽 [경로 검색]은 지하철 구간을 바로 바꾸고, [최근 검색]은 예전에 찾은 지하철 구간을 불러와요.",
+                "• ⇅ 버튼은 경로를 통째로 뒤집어요(퇴근길). 버스는 반대 방향 정류장이 달라 지워지니 다시 추가하세요.",
+            )),
+            DocSection("🚌 버스 구간", listOf(
+                "• 처음 한 번 설정에서 공공데이터포털 인증키를 넣어야 해요. (아래 '인증키 받기' 참고)",
+                "• 버스 번호 검색 → 노선 선택 → 🟢 탈 정류장 → 🔴 내릴 정류장 → [적용]",
+                "• 정류장마다 '○○ 방면'이 보여요. 같은 이름의 정류장이 도로 양쪽에 있으니 가는 방향을 확인하세요.",
+                "• 🚇 표시는 앞뒤 지하철역 근처 정류장이에요.",
+                "• 탈 정류장보다 위쪽을 고르면 '종점 지나서' 가는 경로로 처리돼요.",
+            )),
+            DocSection("⏰ 시간 계획", listOf(
+                "• 나가는 시각 기준: 지금(또는 정한 시각) 나가면 몇 시에 도착하는지.",
+                "• 도착 목표 기준: 약속 시각에 맞추려면 몇 시에 나가야 하는지. 여유 시간(기본 5분)만큼 일찍 도착하게 계산해요.",
+                "• 단계마다 몇 시 몇 분인지 보여줘요. 어느 줄이든 눌러서 실제 걸린 시간(분)을 넣으면 노란색 '내 기록'으로 저장돼요.",
+                "• 처음엔 추정값이에요: 지하철 역당 약 2분, 버스 시속 약 18km, 대기 버스 5분·지하철 3분, 걷기는 거리로 계산.",
+            )),
+            DocSection("🔔 출발 알림", listOf(
+                "• 도착 목표 기준에서만 켤 수 있어요.",
+                "• 준비 시작(선택) → 5분 뒤 출발 → 지금 나가세요(알람) 순서로 울려요.",
+                "• '지금 나가세요' 알림을 누르면 앱이 열리며 바로 추적을 시작해요.",
+                "• 반복: 한 번 / 평일 / 매일. 경로나 내 기록을 바꾸면 나갈 시각도 자동으로 다시 계산돼요.",
+                "• 정확한 시각에 울리려면 휴대폰 설정에서 이 앱의 '알람 및 리마인더'를 허용하세요.",
+            )),
+            DocSection("📍 추적과 하차 알림", listOf(
+                "• [추적 시작]을 누르면 GPS로 지금 경로의 어느 역·정류장인지 계속 확인해요.",
+                "• 내릴 곳 2정거장 전·1정거장 전에 알리고, 도착하면 알람이 울려요. (설정에서 시점 변경)",
+                "• 버스 ↔ 지하철로 갈아탈 곳에서도 '여기서 내려서 ○○ 타세요'라고 알려줘요.",
+                "• 지하에서는 GPS가 약해서 마지막으로 확인된 역부터 시간으로 위치를 추정해요. 지하철 '내 기록'을 넣으면 그 속도로 추정해서 더 정확해져요.",
+            )),
+            DocSection("⭐ 즐겨찾기", listOf(
+                "• 내 경로 옆 ☆를 눌러 지금 경로를 저장해요. 이름(출근, 병원 등)을 붙일 수 있어요.",
+                "• 목록에서 누르면 불러오고, ▶를 누르면 바로 추적을 시작해요.",
+            )),
+            DocSection("🔑 버스 인증키 받기", listOf(
+                "1. data.go.kr(공공데이터포털)에 가입·로그인",
+                "2. '서울특별시_노선정보조회 서비스', '경기도_버스노선 조회'를 각각 검색해서 [활용신청]",
+                "3. 마이페이지 → 데이터활용 → 개발계정에서 '일반 인증키' 복사",
+                "4. 이 앱의 메뉴 → 설정에 붙여넣기 (한 칸만 넣어도 서울·경기 모두 조회돼요)",
+                "• 승인 직후 1~2시간은 '등록되지 않은 키' 오류가 날 수 있어요.",
+            )),
+            DocSection("🛠 문제 해결", listOf(
+                "• 알림이 늦거나 안 와요 → 휴대폰 설정 → 앱 → 이 앱 → 알림 허용, 배터리 '제한 없음'으로 바꾸세요.",
+                "• 현재 역이 틀려요 → 지하·실내에서는 GPS 오차가 커요. 지상에 나오거나 잠시 기다리면 바로잡혀요.",
+                "• 업데이트 설치가 안 돼요 → 저장소 Releases의 APK만 설치하세요. 다른 곳에서 받은 APK와는 서명이 달라요.",
+                "• 버스 검색 오류 → 인증키, 승인 상태, 인터넷 연결을 확인하세요.",
+            )),
+        ),
+    )
+}
+
+// ===================== 라이선스 · 데이터 출처 · 개인정보 =====================
+
+@Composable
+fun AboutScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
+    }
+    DocScreen(
+        title = "라이선스 · 개인정보",
+        intro = "지하철역 알람 v$version · 아래 내용은 초안이에요.",
+        expandable = true,
+        onBack = onBack,
+        sections = listOf(
+            DocSection("📄 앱 라이선스 (초안)", listOf(
+                "© 2026 daitday. All rights reserved.",
+                "이 앱의 소스 코드는 github.com/daitday/subway-apps 에 공개되어 있어요. 배포·수정 조건(오픈소스 라이선스 적용 여부)은 정식 출시 전에 확정할 예정이에요.",
+            )),
+            DocSection("🧩 오픈소스 라이브러리", listOf(
+                "• Kotlin, kotlinx.coroutines — Apache License 2.0",
+                "• AndroidX Core·Activity·Lifecycle — Apache License 2.0",
+                "• Jetpack Compose (UI, Foundation, Material 3) — Apache License 2.0",
+                "• Material Icons — Apache License 2.0",
+                "• Google Play 서비스 위치(play-services-location) — Android SDK 라이선스 및 Google API 서비스 약관",
+                "Apache License 2.0 전문: www.apache.org/licenses/LICENSE-2.0",
+            )),
+            DocSection("🗺 데이터 출처", listOf(
+                "• 지하철역 위치·노선 연결: © OpenStreetMap contributors, Open Database License(ODbL) 1.0 — www.openstreetmap.org/copyright",
+                "  korea-mcp 프로젝트에서 가공한 데이터를 앱 형식으로 변환해 사용해요.",
+                "• 버스 노선·정류장: 서울특별시 '노선정보조회 서비스', 경기도 '버스노선 조회' (공공데이터포털 data.go.kr). 각 제공기관의 이용 조건을 따라요.",
+                "• 소요 시간은 거리로 계산한 추정값이며 실제 운행과 다를 수 있어요. 실시간 운행 정보가 아니에요.",
+            )),
+            DocSection("🔒 개인정보 처리방침 (초안)", listOf(
+                "1. 수집하는 정보: 이 앱은 회원가입이 없고 개인을 식별하는 정보를 수집하지 않아요.",
+                "2. 위치 정보: 현재 역 판단과 주변 역 찾기에만 쓰여요. 휴대폰 안에서만 계산하고 어떤 서버로도 보내거나 저장하지 않아요. 추적을 끄면 위치 사용도 멈춰요.",
+                "3. 인터넷 사용: 버스 노선을 검색할 때만 검색어(버스 번호)·노선 ID와 사용자가 입력한 인증키를 서울시·경기도 버스 정보 서버로 보내요. 그 밖의 전송은 없어요.",
+                "4. 기기에 저장되는 정보: 경로, 즐겨찾기, 시간 기록, 알림 설정, 인증키. 앱 안에만 저장되고 앱을 지우면 함께 삭제돼요.",
+                "5. 광고·분석 도구를 쓰지 않으며 제3자에게 정보를 제공하지 않아요.",
+                "6. 권한: 위치(현재 역 확인), 알림(출발·하차 알림), 포그라운드 서비스(화면이 꺼져도 추적), 정확한 알람(정시 출발 알림), 진동, 인터넷(버스 정보), 부팅 완료(알림 다시 예약).",
+                "7. 문의: github.com/daitday/subway-apps 의 Issues",
+                "시행일: 정식 출시일에 확정 예정",
+            )),
+        ),
+    )
+}

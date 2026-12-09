@@ -45,6 +45,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".tracking.DepartureAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".tracking.RescheduleReceiver"
             android:exported="false">
             <intent-filter>

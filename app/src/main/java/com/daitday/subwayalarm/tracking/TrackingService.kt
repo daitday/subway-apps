@@ -104,7 +104,7 @@ class TrackingService : Service() {
         fused.removeLocationUpdates(callback)
         route = r
         built = b
-        tracker = StationTracker(r, prefs.estimateWhenNoGps, prefs.secondsPerStation, SystemClock.elapsedRealtime())
+        tracker = StationTracker(r, true, learnedSecondsPerStation(b), SystemClock.elapsedRealtime())
         firedAlerts.clear()
         AlarmPlayer.stop(this)
         TrackingState.update {
@@ -121,6 +121,18 @@ class TrackingService : Service() {
             }
         }
         onProgress()
+    }
+
+    /**
+     * GPS가 안 잡힐 때 시간 추정에 쓰는 역당 평균 시간.
+     * 사용자가 지하철 소요 시간을 직접 입력했다면 그 기록(분 ÷ 역 수)으로, 없으면 2분.
+     */
+    private fun learnedSecondsPerStation(b: BuiltPlan?): Int {
+        val minutes = prefs.legMinutes()
+        val ride = b?.items?.firstOrNull {
+            it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE && !it.isBus && minutes[it.key] != null && it.end > it.start
+        } ?: return 120
+        return (minutes.getValue(ride.key) * 60 / (ride.end - ride.start)).coerceIn(60, 300)
     }
 
     @SuppressLint("MissingPermission")
@@ -195,7 +207,7 @@ class TrackingService : Service() {
         }
 
         // 지하철 노선끼리 갈아타는 환승역 직전 알림
-        if (prefs.alertTransfer) {
+        if (true) { // 환승 알림은 항상 켬 (설정 단순화)
             val next = idx + 1
             if (next < r.stops.lastIndex) {
                 val stop = r.stops[next]

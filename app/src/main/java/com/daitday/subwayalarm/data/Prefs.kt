@@ -101,6 +101,36 @@ class Prefs(context: Context) {
         get() = sp.getInt("planMinute", -1)
         set(v) = sp.edit().putInt("planMinute", v).apply()
 
+    /** 도착 목표 기준 계획에서 미리 도착할 여유 시간(분) */
+    var bufferMinutes: Int
+        get() = sp.getInt("bufferMin", 5)
+        set(v) = sp.edit().putInt("bufferMin", v).apply()
+
+    /** 출발 알림 켜짐 */
+    var departAlarmOn: Boolean
+        get() = sp.getBoolean("departAlarm", false)
+        set(v) = sp.edit().putBoolean("departAlarm", v).apply()
+
+    /** 나가기 몇 분 전에 '준비 시작' 알림 (0 = 안 함) */
+    var prepMinutes: Int
+        get() = sp.getInt("prepMin", 30)
+        set(v) = sp.edit().putInt("prepMin", v).apply()
+
+    /** 반복: 0 = 한 번, 1 = 평일, 2 = 매일 */
+    var departRepeat: Int
+        get() = sp.getInt("departRepeat", 1)
+        set(v) = sp.edit().putInt("departRepeat", v).apply()
+
+    /** 도착 목표에서 몇 초 전에 나가야 하는지 (경로 소요 + 여유). 알림 예약 때 계산해 저장 */
+    var departOffsetSec: Int
+        get() = sp.getInt("departOffset", 0)
+        set(v) = sp.edit().putInt("departOffset", v).apply()
+
+    /** 출발 알림에 보여줄 경로 요약 */
+    var departSummary: String
+        get() = sp.getString("departSummary", "") ?: ""
+        set(v) = sp.edit().putString("departSummary", v).apply()
+
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
 
     fun saveFavorites(list: List<Favorite>) {

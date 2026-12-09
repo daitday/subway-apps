@@ -20,6 +20,7 @@ import com.daitday.subwayalarm.data.Route
 import com.daitday.subwayalarm.data.Station
 import com.daitday.subwayalarm.data.SubwayData
 import com.daitday.subwayalarm.tracking.AlarmPlayer
+import com.daitday.subwayalarm.tracking.DepartureAlarm
 import com.daitday.subwayalarm.tracking.ReminderScheduler
 import com.daitday.subwayalarm.tracking.TrackingService
 import com.daitday.subwayalarm.tracking.TrackingState
@@ -33,6 +34,8 @@ sealed interface Screen {
     /** 지하철 구간의 역 고르기. 출발역을 고르면 이어서 도착역을 고릅니다. */
     data class Pick(val target: PickTarget) : Screen
     data object Bus : Screen
+    data object Help : Screen
+    data object About : Screen
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -67,6 +70,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         plan = Plan(legs)
         prefs.plan = plan
         built.problems.firstOrNull()?.let { message = it }
+        rescheduleDeparture()
     }
 
     fun clearPlan() = updatePlan(emptyList())
@@ -324,12 +328,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPlanMode(byArrival: Boolean) {
         planByArrival = byArrival; prefs.planByArrival = byArrival
-        if (byArrival && planMinute < 0) setPlanTime(9 * 60)
+        if (byArrival && planMinute < 0) setPlanTime(9 * 60) else rescheduleDeparture()
     }
 
     fun setPlanTime(minuteOfDay: Int) {
         planMinute = minuteOfDay; prefs.planMinuteOfDay = minuteOfDay
+        rescheduleDeparture()
     }
+
+    /** 약속보다 미리 도착할 여유(분) */
+    var bufferMinutes by mutableStateOf(prefs.bufferMinutes)
+        private set
+    fun setBuffer(min: Int) { bufferMinutes = min; prefs.bufferMinutes = min; rescheduleDeparture() }
+
+    // ---- 출발 알림 (도착 목표 기준) ----
+    var departAlarmOn by mutableStateOf(prefs.departAlarmOn)
+        private set
+    var prepMinutes by mutableStateOf(prefs.prepMinutes)
+        private set
+    /** 0 = 한 번, 1 = 평일, 2 = 매일 */
+    var departRepeat by mutableStateOf(prefs.departRepeat)
+        private set
+
+    fun setDepartAlarm(on: Boolean) { departAlarmOn = on; prefs.departAlarmOn = on; rescheduleDeparture() }
+    fun setPrep(min: Int) { prepMinutes = min; prefs.prepMinutes = min; rescheduleDeparture() }
+    fun setRepeat(r: Int) { departRepeat = r; prefs.departRepeat = r; rescheduleDeparture() }
+
+    /** 경로·시간이 바뀔 때마다 '나갈 시각'을 다시 계산해서 알림을 다시 예약 */
+    private fun rescheduleDeparture() {
+        val total = built.totalSeconds(legMinutes)
+        prefs.departOffsetSec = total + bufferMinutes * 60
+        prefs.departSummary = plan.summary()
+        DepartureAlarm.schedule(getApplication<Application>())
+        // 한 번만 알림이 이미 울려서 꺼졌을 수 있으니 화면 상태도 맞춤
+        departAlarmOn = prefs.departAlarmOn
+    }
+
+    /** 다음 '나갈 시각' 표시용 */
+    fun nextLeaveText(): String? = DepartureAlarm.nextLeave(prefs)?.let {
+        val today = java.time.LocalDate.now()
+        val day = when (it.toLocalDate()) {
+            today -> "오늘"
+            today.plusDays(1) -> "내일"
+            else -> "${it.monthValue}/${it.dayOfMonth}"
+        }
+        "%s %02d:%02d".format(day, it.hour, it.minute)
+    }
+
+    /** 출발 알림을 눌러 열렸을 때 현재 계획으로 바로 추적 시작 */
+    var pendingStartPlan by mutableStateOf(false)
 
     /** 직접 입력한 단계별 소요 시간(분) */
     var legMinutes by mutableStateOf(prefs.legMinutes())
@@ -339,6 +386,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setLegMinutes(key: String, minutes: Int?) {
         legMinutes = if (minutes == null) legMinutes - key else legMinutes + (key to minutes)
         prefs.saveLegMinutes(legMinutes)
+        rescheduleDeparture()
     }
 
     // ---------- 설정 ----------
@@ -367,12 +415,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.soundEnabled = soundEnabled
     }
 
-    fun setAlerts(two: Boolean, one: Boolean, transfer: Boolean, estimate: Boolean, secPerStation: Int) {
-        alertTwoBefore = two; prefs.alertTwoBefore = two
-        alertOneBefore = one; prefs.alertOneBefore = one
-        alertTransfer = transfer; prefs.alertTransfer = transfer
-        estimateWhenNoGps = estimate; prefs.estimateWhenNoGps = estimate
-        secondsPerStation = secPerStation; prefs.secondsPerStation = secPerStation
+    /** 하차 미리 알림: 2 = 2정거장 전부터, 1 = 1정거장 전, 0 = 도착할 때만 */
+    val alertLevel: Int get() = when { alertTwoBefore -> 2; alertOneBefore -> 1; else -> 0 }
+
+    fun setAlertLevel(level: Int) {
+        alertTwoBefore = level >= 2; prefs.alertTwoBefore = alertTwoBefore
+        alertOneBefore = level >= 1; prefs.alertOneBefore = alertOneBefore
     }
 
     // ---------- 즐겨찾기 ----------

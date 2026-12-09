@@ -214,8 +214,9 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
     val byArrival = vm.planByArrival
     val baseMinute = vm.planMinute
     val now = LocalTime.now()
+    val buffer = if (byArrival) vm.bufferMinutes else 0
     val start: LocalTime = if (byArrival) {
-        LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong()).minusSeconds(total.toLong())
+        LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong()).minusSeconds(total.toLong()).minusMinutes(buffer.toLong())
     } else if (baseMinute < 0) now else LocalTime.of(0, 0).plusMinutes(baseMinute.toLong())
     val arrive = start.plusSeconds(total.toLong())
     var picking by remember { mutableStateOf(false) }
@@ -258,7 +259,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 Text("🏠 ${hhmm(start)}에 집에서 나가세요", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 val left = java.time.Duration.between(now, start).toMinutes()
                 Text(
-                    "🏁 ${hhmm(arrive)} 도착 · 총 ${formatDuration(total)}" + if (left in 0..720) " · 지금부터 ${left}분 뒤" else "",
+                    "🏁 ${hhmm(arrive)} 도착 (여유 ${buffer}분) · 총 ${formatDuration(total)}" + if (left in 0..720) " · 지금부터 ${left}분 뒤" else "",
                     fontSize = 14.sp, color = AppColors.TextSecondary,
                 )
             } else {
@@ -316,6 +317,55 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         Row {
             Text(hhmm(arrive), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
             Text("🏁 도착", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
+        if (byArrival) {
+            Row {
+                Text(hhmm(arrive.plusMinutes(buffer.toLong())), fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(50.dp))
+                Text("📍 약속 시각 (여유 ${buffer}분)", fontSize = 14.sp, color = AppColors.TextSecondary)
+            }
+
+            // ---- 여유 시간 ----
+            Text("여유 시간", fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 5, 10, 15).forEach { m ->
+                    FilterChip(selected = buffer == m, onClick = { vm.setBuffer(m) }, label = { Text(if (m == 0) "없음" else "${m}분") })
+                }
+            }
+
+            // ---- 출발 알림 ----
+            HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f), modifier = Modifier.padding(top = 6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("🔔 출발 알림", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (vm.departAlarmOn) vm.nextLeaveText()?.let { "다음: $it 에 '지금 나가세요'" } ?: "예약할 시각이 없어요"
+                        else "나갈 시각에 맞춰 준비·출발을 알려줘요",
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
+                    )
+                }
+                androidx.compose.material3.Switch(checked = vm.departAlarmOn, onCheckedChange = { vm.setDepartAlarm(it) })
+            }
+            if (vm.departAlarmOn) {
+                Text("준비 시작 알림", fontSize = 13.sp, color = AppColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "안 함", 15 to "15분 전", 30 to "30분 전", 60 to "1시간 전").forEach { (m, t) ->
+                        FilterChip(selected = vm.prepMinutes == m, onClick = { vm.setPrep(m) }, label = { Text(t, fontSize = 13.sp) })
+                    }
+                }
+                Text("반복", fontSize = 13.sp, color = AppColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "한 번", 1 to "평일", 2 to "매일").forEach { (r, t) ->
+                        FilterChip(selected = vm.departRepeat == r, onClick = { vm.setRepeat(r) }, label = { Text(t) })
+                    }
+                }
+                Text(
+                    buildString {
+                        if (vm.prepMinutes > 5) append("${hhmm(start.minusMinutes(vm.prepMinutes.toLong()))} 준비 시작 · ")
+                        append("${hhmm(start.minusMinutes(5))} 5분 전 · ${hhmm(start)} 지금 나가세요(알람)")
+                    },
+                    fontSize = 13.sp, color = AppColors.TextPrimary,
+                )
+            }
         }
         Text("노란 숫자 = 내가 입력한 시간 · 나머지는 추정 (눌러서 입력)", fontSize = 11.sp, color = AppColors.TextSecondary)
     }
