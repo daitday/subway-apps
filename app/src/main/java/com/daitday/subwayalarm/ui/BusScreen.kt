@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.daitday.subwayalarm.data.BusRouteInfo
 import com.daitday.subwayalarm.data.Line
 import com.daitday.subwayalarm.data.SubwayData
+import com.daitday.subwayalarm.data.formatDuration
 
 @Composable
 fun BusScreen(vm: AppViewModel, onBack: () -> Unit) {
@@ -237,7 +238,13 @@ private fun ColumnScope.StopPicker(vm: AppViewModel, route: BusRouteInfo) {
         ) {
             Text("🟢 ${selection.first().name}", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Text("🔴 ${selection.last().name}", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text("${selection.size - 1}정류장", color = AppColors.TextSecondary, fontSize = 14.sp)
+            val busSec = remember(selection) {
+                (0 until selection.lastIndex).sumOf { j ->
+                    val a = selection[j]; val b = selection[j + 1]
+                    SubwayData.distanceMeters(a.lat, a.lon, b.lat, b.lon) / 5.0 + 30
+                }.toInt()
+            }
+            Text("${selection.size - 1}정류장 · 버스 ${formatDuration(busSec)}", color = AppColors.TextSecondary, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(onClick = vm::resetBusBoard, modifier = Modifier.weight(1f)) { Text("다시 선택") }
                 Button(

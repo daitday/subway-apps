@@ -49,6 +49,36 @@ data class Route(val stops: List<RouteStop>) {
     val busHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && stops[it + 1].station.isBus }
     val hasBus: Boolean get() = stops.any { it.station.isBus }
 
+    /**
+     * [fromIndex]부터 도착까지 예상 소요 시간(초). 실제 운행과 다를 수 있는 어림값입니다.
+     * - 지하철: 역간 거리 ÷ 약 43km/h + 정차 30초 (보통 역당 2분 남짓)
+     * - 버스: 정류장 간 거리 ÷ 약 18km/h + 정차 30초
+     * - 지하철 환승: 5분 / 버스↔버스 환승: 5분 대기
+     * - 지하철역↔버스 정류장 도보: 거리×1.3 ÷ 걷는 속도(1.2m/s) + 역 출입 2분 + 버스 대기 5분(버스로 갈아탈 때)
+     */
+    fun estimateSeconds(fromIndex: Int = 0): Int {
+        var sec = 0.0
+        for (i in fromIndex.coerceAtLeast(0) until stops.lastIndex) {
+            val a = stops[i].station
+            val b = stops[i + 1].station
+            val d = SubwayData.distanceMeters(a.lat, a.lon, b.lat, b.lon)
+            val next = stops[i + 1]
+            sec += when {
+                // 지하철역 ↔ 버스 정류장 걷기 (+ 버스로 갈아탈 땐 버스 대기)
+                isWalk(i) -> d * 1.3 / 1.2 + 120 + (if (b.isBus) 300 else 0)
+                // 버스 → 다른 버스로 갈아타기
+                b.isBus && next.transferFrom != null -> d * 1.3 / 1.2 + 300
+                b.isBus -> d / 5.0 + 30
+                else -> d / 12.0 + 30
+            }
+            // 지하철 노선끼리 환승하는 역에 도착하면 환승 시간 추가
+            if (!b.isBus && !isWalk(i) && next.transferFrom != null && !next.transferFrom.id.startsWith("bus:")) {
+                sec += 300
+            }
+        }
+        return sec.toInt()
+    }
+
     /** 내려야 하는 지점들: 버스↔지하철(또는 버스↔버스)로 갈아타는 곳, 그리고 최종 목적지 */
     fun legEnds(): List<Int> =
         (0 until stops.lastIndex).filter {

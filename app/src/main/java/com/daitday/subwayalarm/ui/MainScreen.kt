@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.sp
 import com.daitday.subwayalarm.data.BusLeg
 import com.daitday.subwayalarm.data.Favorite
 import com.daitday.subwayalarm.data.Journey
+import com.daitday.subwayalarm.data.arrivalClock
+import com.daitday.subwayalarm.data.formatDuration
 import com.daitday.subwayalarm.data.Line
 import com.daitday.subwayalarm.data.Station
 import com.daitday.subwayalarm.tracking.TrackingSnapshot
@@ -196,7 +198,18 @@ fun MainScreen(
             }
 
             if (journey != null) {
-                if (currentIndex != null) TrackingStatus(journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking)
+                if (currentIndex != null) {
+                    TrackingStatus(journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking, journey.estimateSeconds(currentIndex))
+                } else {
+                    val total = journey.estimateSeconds()
+                    Text(
+                        "⏱ 예상 소요 ${formatDuration(total)} · 지금 출발하면 ${arrivalClock(total)} 도착",
+                        color = AppColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                    )
+                    if (journey.hasBus) {
+                        Text("걷기·버스 대기 시간을 포함한 어림값이에요", color = AppColors.TextSecondary, fontSize = 13.sp)
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 RouteDiagram(journey, currentIndex)
             } else {
@@ -303,7 +316,7 @@ private fun StationField(
 }
 
 @Composable
-private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot) {
+private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot, remainingSec: Int) {
     val gps = when {
         t.estimated -> "GPS 신호 없음 · 시간으로 추정 중"
         t.accuracy != null -> "GPS 정확도 ±${t.accuracy.toInt()}m"
@@ -319,6 +332,12 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot)
             if (remaining == 0) "도착했어요: $current" else "현재 $current · ${remaining}정거장 남음",
             fontSize = 18.sp, fontWeight = FontWeight.Bold,
         )
+        if (remaining > 0) {
+            Text(
+                "남은 시간 ${formatDuration(remainingSec)} · ${arrivalClock(remainingSec)} 도착 예정",
+                fontSize = 16.sp, color = AppColors.TextPrimary,
+            )
+        }
         Text(gps, color = AppColors.TextSecondary, fontSize = 14.sp)
     }
 }

@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.data.Route
 import com.daitday.subwayalarm.data.Journey
+import com.daitday.subwayalarm.data.formatDuration
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
@@ -143,7 +144,7 @@ class TrackingService : Service() {
 
         // 추적 알림 갱신
         val text = if (remaining == 0) "도착: ${r.to.name}"
-        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 남음"
+        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(r.estimateSeconds(idx))} 남음"
         NotificationManagerCompat.from(this).let { nm ->
             if (Notifications.canPost(this)) {
                 try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text)) } catch (_: SecurityException) {}
