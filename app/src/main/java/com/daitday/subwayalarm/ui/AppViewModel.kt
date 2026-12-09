@@ -82,6 +82,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var busBoardIndex by mutableStateOf<Int?>(null)
         private set
+    var busAlightIndex by mutableStateOf<Int?>(null)
+        private set
     private var busJob: Job? = null
 
     var soundEnabled by mutableStateOf(prefs.soundEnabled)
@@ -229,7 +231,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openBusRoute(r: BusRouteInfo) {
         busJob?.cancel()
-        busRoute = r; busStops = emptyList(); busBoardIndex = null; busError = null
+        busRoute = r; busStops = emptyList(); busBoardIndex = null; busAlightIndex = null; busError = null
         busJob = viewModelScope.launch {
             busLoading = true
             try {
@@ -246,18 +248,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 노선 목록으로 돌아가기 */
     fun closeBusRoute() {
         busJob?.cancel()
-        busRoute = null; busStops = emptyList(); busBoardIndex = null; busError = null; busLoading = false
+        busRoute = null; busStops = emptyList(); busBoardIndex = null; busAlightIndex = null; busError = null; busLoading = false
     }
 
-    /** 첫 번째 탭 = 승차, 두 번째 탭(그 뒤 정류장) = 하차 */
+    /** 첫 번째 탭 = 승차, 두 번째 탭 = 하차(다른 정류장을 누르면 하차만 바뀜). 적용 버튼으로 확정. */
     fun pickBusStop(i: Int) {
         val board = busBoardIndex
-        val r = busRoute ?: return
-        if (board == null) {
-            busBoardIndex = i
-            return
+        when {
+            board == null -> busBoardIndex = i
+            i == board -> { busBoardIndex = null; busAlightIndex = null } // 승차 다시 누르면 취소
+            i == busAlightIndex -> busAlightIndex = null
+            else -> busAlightIndex = i
         }
-        if (i == board) { busBoardIndex = null; return } // 같은 정류장을 다시 누르면 승차 선택 취소
+    }
+
+    /** 선택한 승차~하차 구간의 정류장들 (적용 전 미리보기에도 사용) */
+    fun selectedBusStops(): List<BusStop>? {
+        val board = busBoardIndex ?: return null
+        val i = busAlightIndex ?: return null
         val stops = if (i > board) {
             busStops.subList(board, i + 1).toList()
         } else {
@@ -266,14 +274,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val skipFirst = SubwayData.distanceMeters(first.lat, first.lon, last.lat, last.lon) < 150
             busStops.subList(board, busStops.size) + busStops.subList(if (skipFirst) 1 else 0, i + 1)
         }
-        if (stops.size < 2) return
+        return stops.takeIf { it.size >= 2 }
+    }
+
+    fun confirmBusLeg() {
+        val r = busRoute ?: return
+        val stops = selectedBusStops() ?: return
         val leg = BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, stops)
         if (busPickBefore) updateBusBefore(leg) else setBus(leg)
         screen = Screen.Main
         closeBusRoute()
     }
 
-    fun resetBusBoard() { busBoardIndex = null }
+    fun resetBusBoard() { busBoardIndex = null; busAlightIndex = null }
 
 
     fun clearRecent() {

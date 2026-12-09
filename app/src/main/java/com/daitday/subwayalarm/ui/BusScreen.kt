@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -32,7 +36,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -102,9 +109,22 @@ private fun RouteSearch(vm: AppViewModel) {
 }
 
 @Composable
-private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
+private fun ColumnScope.StopPicker(vm: AppViewModel, route: BusRouteInfo) {
     val board = vm.busBoardIndex
+    val alight = vm.busAlightIndex
     val stops = vm.busStops
+    var stopQuery by remember(route) { mutableStateOf("") }
+    // 각 정류장의 진행 방향(회차 전: 회차 지점 방면, 회차 후: 종점 방면)
+    val directions = remember(stops) {
+        val turn = stops.indexOfFirst { it.turn }
+        stops.indices.map { i ->
+            when {
+                stops.isEmpty() -> ""
+                turn > 0 && i < turn -> "${stops[turn - 1].name} 방면"
+                else -> "${stops.last().name} 방면"
+            }
+        }
+    }
     // 기준 지하철역(전: 출발역, 후: 도착역) 근처 정류장을 모두 표시합니다. 도로 양쪽(양방향) 정류장이 다 나와요.
     val anchor = vm.busAnchor
     val nearSet = remember(stops, anchor) {
@@ -114,6 +134,7 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
     val listState = rememberLazyListState()
     // 승차를 고르기 전/후에 맞춰 다음 '근처' 정류장으로 스크롤
     LaunchedEffect(nearSet, board) {
+        if (stopQuery.isNotEmpty()) return@LaunchedEffect
         val target = if (board == null) {
             if (vm.busPickBefore) null else nearSet.minOrNull()
         } else nearSet.filter { it > board }.minOrNull()
@@ -127,16 +148,31 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
         LineBadge(busBadge(route), 28.dp)
         Spacer(Modifier.width(10.dp))
         Text(
-            if (board == null) "① 탈 정류장을 누르세요" + (if (!vm.busPickBefore && anchor != null) "\n🚇 표시 중 가는 방향 쪽 정류장" else "")
-            else "② 내릴 정류장을 누르세요" + (if (vm.busPickBefore && anchor != null) "\n승차 아래쪽의 🚇 표시 정류장" else "") + "\n승차: ${stops[board].name}",
+            when {
+                board == null -> "① 탈 정류장을 누르세요\n가려는 방향(○○ 방면)을 확인하세요"
+                alight == null -> "② 내릴 정류장을 누르세요" + (if (vm.busPickBefore && anchor != null) "\n승차 아래쪽의 🚇 표시 정류장" else "")
+                else -> "③ 아래 [적용]을 누르세요\n다른 정류장을 누르면 하차가 바뀌어요"
+            },
             fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
         )
         if (board != null) TextButton(onClick = vm::resetBusBoard) { Text("다시") }
     }
+    OutlinedTextField(
+        value = stopQuery, onValueChange = { stopQuery = it },
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        singleLine = true, shape = RoundedCornerShape(14.dp),
+        placeholder = { Text("정류장 이름으로 찾기") },
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+    )
     LoadingOrError(vm)
-    LazyColumn(Modifier.fillMaxSize().padding(top = 8.dp), state = listState) {
-        itemsIndexed(stops, key = { i, _ -> i }) { i, st ->
-            if (st.turn) {
+    val visible = remember(stops, stopQuery) {
+        val q = stopQuery.replace(" ", "")
+        stops.indices.filter { q.isEmpty() || stops[it].name.replace(" ", "").contains(q) }
+    }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp), state = listState) {
+        items(visible, key = { it }) { i ->
+            val st = stops[i]
+            if (st.turn && stopQuery.isEmpty()) {
                 Text(
                     "──── 회차 (반대 방향) ────",
                     color = AppColors.TextSecondary, fontSize = 13.sp,
@@ -147,10 +183,20 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
             val beforeBoard = board != null && i < board
             val disabled = false
             val selected = board == i
+            val isAlight = alight == i
+            // 승차~하차 사이 정류장은 옅게 칠해서 구간을 보여줍니다.
+            val inRange = board != null && alight != null && alight > board && i in board..alight
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(if (selected) Color(route.color).copy(alpha = 0.25f) else Color.Transparent, RoundedCornerShape(12.dp))
+                    .background(
+                        when {
+                            selected || isAlight -> Color(route.color).copy(alpha = 0.35f)
+                            inRange -> Color(route.color).copy(alpha = 0.10f)
+                            else -> Color.Transparent
+                        },
+                        RoundedCornerShape(12.dp),
+                    )
                     .clickable(enabled = !disabled) { vm.pickBusStop(i) }
                     .padding(vertical = 12.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -163,16 +209,42 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
                     Text(
                         st.name, fontSize = 17.sp,
                         color = if (beforeBoard) AppColors.TextSecondary else AppColors.TextPrimary,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (selected || isAlight) FontWeight.Bold else FontWeight.Normal,
                     )
                     val sub = listOfNotNull(
-                        st.no?.let { "정류장 번호 $it" },
+                        if (selected) "🟢 승차" else null,
+                        if (isAlight) "🔴 하차" else null,
+                        directions.getOrNull(i),
                         if (i in nearSet) "🚇 ${anchor?.name}역 근처" else null,
-                        if (selected) "승차 (다시 누르면 취소)" else null,
                         if (beforeBoard) "종점 지나서" else null,
+                        st.no?.let { "#$it" },
                     ).joinToString(" · ")
                     if (sub.isNotEmpty()) Text(sub, color = AppColors.TextSecondary, fontSize = 13.sp)
                 }
+            }
+        }
+    }
+    // 승차·하차를 고르면 아래에 확인 + [적용]
+    val selection = vm.selectedBusStops()
+    if (selection != null) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp)
+                .background(AppColors.Card, RoundedCornerShape(18.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("🟢 ${selection.first().name}", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text("🔴 ${selection.last().name}", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text("${selection.size - 1}정류장", color = AppColors.TextSecondary, fontSize = 14.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = vm::resetBusBoard, modifier = Modifier.weight(1f)) { Text("다시 선택") }
+                Button(
+                    onClick = vm::confirmBusLeg,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
+                ) { Text("적용", fontWeight = FontWeight.Bold) }
             }
         }
     }
