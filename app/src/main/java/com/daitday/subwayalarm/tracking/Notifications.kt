@@ -21,6 +21,7 @@ object Notifications {
     const val ID_TRACKING = 1
     const val ID_ALERT = 2
     const val ID_ARRIVAL = 3
+    const val ID_SCHEDULE = 4
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -73,6 +74,22 @@ object Notifications {
                 }
             }
             .build()
+    }
+
+    /** 계획 대비 진행 알림 (같은 자리에 갱신) */
+    fun schedule(context: Context, title: String, text: String) {
+        if (!canPost(context)) return
+        val n = NotificationCompat.Builder(context, CH_ALERT)
+            .setSmallIcon(R.drawable.ic_stat_train)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setAutoCancel(true)
+            .setContentIntent(openAppIntent(context))
+            .build()
+        try { NotificationManagerCompat.from(context).notify(ID_SCHEDULE, n) } catch (_: SecurityException) {}
     }
 
     fun alert(context: Context, title: String, text: String, arrival: Boolean) {

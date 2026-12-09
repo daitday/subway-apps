@@ -48,6 +48,18 @@ class TrackingService : Service() {
 
     private var route: Route? = null
     private var built: BuiltPlan? = null
+
+    // ---- 계획 대비 진행 ----
+    /** 계획상 집에서 나가는 시각 (벽시계 ms) */
+    private var plannedStartWall = 0L
+    /** 계획상 도착 시각 */
+    private var plannedArrivalWall = 0L
+    /** 약속 시각 (도착 목표 기준일 때만) */
+    private var appointmentWall: Long? = null
+    /** 계획상 첫 탑승 시각 */
+    private var plannedBoardWall = 0L
+    /** 마지막으로 알린 차이(분). null = 아직 안 알림 */
+    private var lastNotifiedMin: Int? = null
     private var tracker: StationTracker? = null
     private val firedAlerts = HashSet<String>()
 
@@ -177,6 +189,7 @@ class TrackingService : Service() {
         tracker = StationTracker(r, true, segments, waits, startAt, arriveAt, fallbackAt)
         motion?.stop()
         motion = MotionSensors(this, motionListener).also { it.start() }
+        setupSchedule(b, overrides, waits)
         firedAlerts.clear()
         AlarmPlayer.stop(this)
         TrackingState.update {
@@ -189,7 +202,7 @@ class TrackingService : Service() {
             while (isActive) {
                 delay(TICK_MS)
                 val t = tracker ?: break
-                if (t.onTick(SystemClock.elapsedRealtime())) onProgress()
+                if (t.onTick(SystemClock.elapsedRealtime())) onProgress() else updateSchedule()
             }
         }
         onProgress()
@@ -240,6 +253,7 @@ class TrackingService : Service() {
                 awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = t.paceRatio,
             )
         }
+        updateSchedule()
 
         // 추적 알림 갱신
         val text = if (t.awaitingFirstFix) "출발 감지 중 · ${r.stops[0].station.name}에서 타면 자동으로 추적해요"
@@ -318,6 +332,88 @@ class TrackingService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * 계획 시각표 정하기.
+     * - 도착 목표 기준: 약속 시각 − (총 소요 + 여유) = 나갈 시각
+     * - 나가는 시각 기준(시각 지정): 그 시각
+     * - 그 밖(지금 출발, 또는 계획 시각이 지금과 1시간 넘게 차이): 추적을 시작한 지금
+     */
+    private fun setupSchedule(b: BuiltPlan?, overrides: Map<String, Int>, waits: DoubleArray) {
+        val now = System.currentTimeMillis()
+        val total = (b?.totalSeconds(overrides) ?: 0) * 1000L
+        val zone = java.time.ZoneId.systemDefault()
+        val minute = prefs.planMinuteOfDay
+        var start = now
+        var appointment: Long? = null
+        if (minute >= 0) {
+            val today = java.time.LocalDate.now()
+            val candidates = listOf(today.minusDays(1), today, today.plusDays(1)).map {
+                it.atTime(minute / 60, minute % 60).atZone(zone).toInstant().toEpochMilli()
+            }
+            if (prefs.planByArrival) {
+                val buffer = prefs.bufferMinutes * 60_000L
+                val best = candidates.minByOrNull { kotlin.math.abs(it - total - buffer - now) }!!
+                if (kotlin.math.abs(best - total - buffer - now) <= 60 * 60_000L) { start = best - total - buffer; appointment = best }
+            } else {
+                val best = candidates.minByOrNull { kotlin.math.abs(it - now) }!!
+                if (kotlin.math.abs(best - now) <= 60 * 60_000L) start = best
+            }
+        }
+        plannedStartWall = start
+        plannedArrivalWall = start + total
+        appointmentWall = appointment
+        plannedBoardWall = start + (b?.homeWalkSeconds(overrides) ?: 0) * 1000L + (waits.getOrElse(0) { 0.0 } * 1000).toLong()
+        lastNotifiedMin = null
+    }
+
+    /**
+     * 계획 대비 차이 계산 + 알림.
+     * 예상 도착 = 지금 + 남은 시간(시간 계획 × 오늘 실제 속도), 차이 = 예상 도착 − 계획 도착.
+     * 출발 감지 전에는 '계획상 탈 시각'이 얼마나 지났는지로 계산.
+     * 2분 이상 차이 나면 알리고, 그 뒤로는 3분 이상 더 바뀌거나 늦음↔빠름이 바뀔 때만 다시 알림.
+     */
+    private fun updateSchedule() {
+        val r = route ?: return
+        val t = tracker ?: return
+        if (plannedArrivalWall == 0L) return
+        val now = System.currentTimeMillis()
+        val remainSec = TrackingState.state.value.remainingSec
+        val deltaMs: Long? = if (t.awaitingFirstFix) {
+            (now - plannedBoardWall).takeIf { it > 0 }
+        } else {
+            now + remainSec * 1000L - plannedArrivalWall
+        }
+        val eta = if (deltaMs != null) plannedArrivalWall + deltaMs else plannedArrivalWall
+        val slack = appointmentWall?.let { ((it - eta) / 1000).toInt() }
+        TrackingState.update { it.copy(scheduleDeltaSec = deltaMs?.let { d -> (d / 1000).toInt() }, slackSec = slack, etaWallMs = eta) }
+        if (deltaMs == null || t.remaining == 0 && !t.estimated) return
+
+        val min = (deltaMs / 60_000L).toInt()   // 0쪽으로 버림
+        val last = lastNotifiedMin
+        val etaText = "도착 예정 " + java.time.Instant.ofEpochMilli(eta).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%02d:%02d".format(it.hour, it.minute) }
+        val slackText = slack?.let { s -> if (s >= 0) " · 약속까지 여유 ${s / 60}분" else " · 약속에 ${(-s + 59) / 60}분 늦을 수 있어요" } ?: ""
+        when {
+            kotlin.math.abs(min) < 2 -> {
+                if (last != null && kotlin.math.abs(last) >= 2) {
+                    Notifications.schedule(this, "⏱ 다시 계획대로 가고 있어요", "$etaText$slackText")
+                    lastNotifiedMin = 0
+                }
+            }
+            last == null || kotlin.math.abs(min - last) >= 3 || (min > 0) != (last > 0) -> {
+                val title = when {
+                    t.awaitingFirstFix -> "⏱ 출발이 계획보다 ${min}분 늦어지고 있어요"
+                    min > 0 -> "⏱ 계획보다 ${min}분 늦어지고 있어요"
+                    else -> "⏱ 계획보다 ${-min}분 빨라요"
+                }
+                Notifications.schedule(this, title, "$etaText$slackText")
+                // 약속에 늦을 상황이면 진동으로 확실히 알림
+                if (slack != null && slack < 0) AlarmPlayer.short(this, false)
+                lastNotifiedMin = min
+            }
+        }
+        if (r.stops.isEmpty()) return
     }
 
     private fun finishAfterArrival() {

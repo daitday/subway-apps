@@ -299,6 +299,7 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text("📡 출발 감지 중…", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            ScheduleLine(t)
             Text(
                 "$current 에서 타면 자동으로 알아채요 (GPS·움직임·역 진입 감지). 걷거나 기다리는 동안엔 하차 알림이 울리지 않아요.",
                 fontSize = 14.sp, color = AppColors.TextSecondary,
@@ -326,6 +327,7 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot,
                 "남은 시간 ${formatDuration(remainingSec)} · ${arrivalClock(remainingSec)} 도착 예정",
                 fontSize = 16.sp, color = AppColors.TextPrimary,
             )
+            ScheduleLine(t)
             t.paceRatio?.let { p ->
                 val pct = ((p - 1.0) * 100).toInt()
                 if (kotlin.math.abs(pct) >= 5) {
@@ -524,4 +526,20 @@ internal fun LegTimeDialog(
             }
         },
     )
+}
+
+/** 계획 대비 차이 한 줄: "⏱ 계획보다 3분 늦음 · 약속까지 여유 2분" */
+@Composable
+private fun ScheduleLine(t: TrackingSnapshot) {
+    val d = t.scheduleDeltaSec ?: return
+    val min = d / 60
+    val (text, color) = when {
+        kotlin.math.abs(min) < 2 -> "⏱ 계획대로 가고 있어요" to Color(0xFF8BD17C)
+        min > 0 -> "⏱ 계획보다 ${min}분 늦음" to Color(0xFFFFB74D)
+        else -> "⏱ 계획보다 ${-min}분 빠름" to Color(0xFF8BD17C)
+    }
+    val slack = t.slackSec?.let { s ->
+        if (s >= 0) " · 약속까지 여유 ${s / 60}분" else " · 약속에 ${(-s + 59) / 60}분 늦을 수 있어요"
+    } ?: ""
+    Text(text + slack, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (t.slackSec != null && t.slackSec < 0) Color(0xFFFF8A80) else color)
 }

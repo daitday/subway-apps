@@ -20,6 +20,12 @@ data class TrackingSnapshot(
     val remainingSec: Int = 0,
     /** 실제 ÷ 계획 (1.2 = 20% 느림), 아직 모르면 null */
     val paceRatio: Double? = null,
+    /** 계획 대비 차이(초): +면 늦음, -면 빠름. 아직 판단 전이면 null */
+    val scheduleDeltaSec: Int? = null,
+    /** 약속 시각까지 남는 여유(초): -면 약속에 늦을 수 있음. 약속 시각을 모르면 null */
+    val slackSec: Int? = null,
+    /** 예상 도착 시각(벽시계 ms) */
+    val etaWallMs: Long? = null,
 )
 
 /** 서비스와 화면이 함께 보는 추적 상태 */
