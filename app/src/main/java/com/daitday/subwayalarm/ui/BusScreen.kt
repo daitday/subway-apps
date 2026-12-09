@@ -54,7 +54,7 @@ fun BusScreen(vm: AppViewModel, onBack: () -> Unit) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
             }
             Text(
-                if (route == null) "버스 노선 검색" else "${route.name}번 정류장 선택",
+                if (route == null) (if (vm.busPickBefore) "지하철 전에 탈 버스" else "버스 노선 검색") else "${route.name}번 정류장 선택",
                 fontSize = 22.sp, fontWeight = FontWeight.Bold,
             )
         }
@@ -106,7 +106,7 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
     val board = vm.busBoardIndex
     val stops = vm.busStops
     // 지하철 하차역 근처 정류장을 표시하고 그 위치로 스크롤
-    val anchor = vm.route?.to
+    val anchor = vm.busAnchor
     val nearIndex = remember(stops, anchor) {
         if (anchor == null) -1
         else stops.indices.minByOrNull { SubwayData.distanceMeters(anchor.lat, anchor.lon, stops[it].lat, stops[it].lon) }
@@ -122,7 +122,8 @@ private fun StopPicker(vm: AppViewModel, route: BusRouteInfo) {
         LineBadge(busBadge(route), 28.dp)
         Spacer(Modifier.width(10.dp))
         Text(
-            if (board == null) "① 탈 정류장을 누르세요" else "② 내릴 정류장을 누르세요\n승차: ${stops[board].name}",
+            if (board == null) "① 탈 정류장을 누르세요" + if (!vm.busPickBefore && anchor != null) " (🚇 표시 근처)" else ""
+            else "② 내릴 정류장을 누르세요" + (if (vm.busPickBefore && anchor != null) " (🚇 표시 근처)" else "") + "\n승차: ${stops[board].name}",
             fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f),
         )
         if (board != null) TextButton(onClick = vm::resetBusBoard) { Text("다시") }

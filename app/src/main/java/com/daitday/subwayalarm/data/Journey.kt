@@ -13,17 +13,37 @@ object Journey {
         color = leg.color,
     )
 
-    fun build(subway: Route?, bus: BusLeg?): Route? {
-        if (bus == null || bus.stops.size < 2) return subway
-        val line = busLine(bus)
-        val busStops = bus.stops.mapIndexed { i, st ->
-            RouteStop(
-                station = Station(-1 - i, st.name, st.lat, st.lon, listOf(line.id), isBus = true),
-                line = line,
-                transferFrom = if (i == 0 && subway != null) subway.segmentLine(subway.stops.lastIndex - 1) else null,
-            )
+    /**
+     * [before] 버스 → [subway] 지하철 → [after] 버스 순서로 이어 붙입니다. 어느 것이든 없어도 됩니다.
+     * 구간이 바뀌는 첫 정류장/역에는 transferFrom(이전 구간의 노선)을 표시합니다.
+     */
+    fun build(subway: Route?, after: BusLeg?, before: BusLeg? = null): Route? {
+        val stops = ArrayList<RouteStop>()
+        // 직전 구간에서 타고 온 노선
+        fun prevLine(): Line? = stops.lastOrNull()?.let { it.transferFrom ?: it.line }
+
+        fun addBus(leg: BusLeg?, idBase: Int) {
+            if (leg == null || leg.stops.size < 2) return
+            val line = busLine(leg)
+            val from = prevLine()
+            leg.stops.forEachIndexed { i, st ->
+                stops += RouteStop(
+                    station = Station(idBase - i, st.name, st.lat, st.lon, listOf(line.id), isBus = true),
+                    line = line,
+                    transferFrom = if (i == 0) from else null,
+                )
+            }
         }
-        return Route((subway?.stops ?: emptyList()) + busStops)
+
+        addBus(before, -10_000)
+        if (subway != null) {
+            val from = prevLine()
+            subway.stops.forEachIndexed { i, s ->
+                stops += if (i == 0 && from != null) s.copy(transferFrom = from) else s
+            }
+        }
+        addBus(after, -1)
+        return if (stops.size >= 2) Route(stops) else null
     }
 
     // ---- 서비스로 넘기기 위한 직렬화 ----

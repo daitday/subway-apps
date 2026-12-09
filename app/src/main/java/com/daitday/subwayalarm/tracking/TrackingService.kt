@@ -166,10 +166,10 @@ class TrackingService : Service() {
                     finishAfterArrival()
                 } else {
                     val next = r.stops[legEnd + 1]
-                    Notifications.alert(
-                        this, "${target.name}역에서 내리세요",
-                        "${next.station.name} 정류장에서 ${next.line.short}번 버스로 갈아타세요", arrival = false,
-                    )
+                    val title = if (target.isBus) "${target.name} 정류장에서 내리세요" else "${target.name}역에서 내리세요"
+                    val text = if (next.station.isBus) "${next.station.name} 정류장에서 ${next.line.short}번 버스로 갈아타세요"
+                    else "${next.station.name}역에서 ${next.line.name}을 타세요"
+                    Notifications.alert(this, title, text, arrival = false)
                     AlarmPlayer.short(this, sound)
                 }
                 return
@@ -193,7 +193,7 @@ class TrackingService : Service() {
             if (next < r.stops.lastIndex) {
                 val stop = r.stops[next]
                 val from = stop.transferFrom
-                if (from != null && !stop.station.isBus && firedAlerts.add("transfer-$next")) {
+                if (from != null && !stop.station.isBus && !from.id.startsWith("bus:") && firedAlerts.add("transfer-$next")) {
                     Notifications.alert(
                         this, "다음 역 ${stop.station.name}에서 환승",
                         "${from.name} → ${stop.line.name}으로 갈아타세요", arrival = false,

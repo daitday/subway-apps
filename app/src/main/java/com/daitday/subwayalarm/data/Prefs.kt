@@ -67,6 +67,11 @@ class Prefs(context: Context) {
         get() = sp.getString("apiKeyGg", "") ?: ""
         set(v) = sp.edit().putString("apiKeyGg", v.trim()).apply()
 
+    /** 지하철 타기 전에 탈 버스 */
+    var busBefore: BusLeg?
+        get() = sp.getString("busBefore", null)?.let { runCatching { BusLeg.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+        set(v) = sp.edit().putString("busBefore", v?.toJson()?.toString()).apply()
+
     var busLeg: BusLeg?
         get() = sp.getString("busLeg", null)?.let { runCatching { BusLeg.fromJson(org.json.JSONObject(it)) }.getOrNull() }
         set(v) = sp.edit().putString("busLeg", v?.toJson()?.toString()).apply()

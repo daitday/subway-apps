@@ -50,8 +50,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var busLeg by mutableStateOf(prefs.busLeg)
         private set
 
+    /** 지하철 타기 전에 탈 버스 구간 */
+    var busBefore by mutableStateOf(prefs.busBefore)
+        private set
+
+    /** 지금 고르고 있는 버스가 지하철 전(true)인지 후(false)인지 */
+    var busPickBefore by mutableStateOf(false)
+        private set
+
     /** 지하철 + 버스를 합친 실제 추적 경로 */
-    val journey: Route? by derivedStateOf { Journey.build(route, busLeg) }
+    val journey: Route? by derivedStateOf { Journey.build(route, busLeg, busBefore) }
 
     var apiKey by mutableStateOf(prefs.apiKey)
         private set
@@ -131,12 +139,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun favoriteForCurrent(): Favorite? =
         favorites.find {
             it.from == (from?.name ?: "") && it.to == (to?.name ?: "") &&
-                ((it.bus == null && busLeg == null) || (it.bus != null && it.bus.sameAs(busLeg)))
+                ((it.bus == null && busLeg == null) || (it.bus != null && it.bus.sameAs(busLeg))) &&
+                ((it.busBefore == null && busBefore == null) || (it.busBefore != null && it.busBefore.sameAs(busBefore)))
         }
 
     fun newFavoriteForCurrent(): Favorite? {
         if (journey == null) return null
-        return Favorite(System.currentTimeMillis(), "", from?.name ?: "", to?.name ?: "", bus = busLeg)
+        return Favorite(System.currentTimeMillis(), "", from?.name ?: "", to?.name ?: "", bus = busLeg, busBefore = busBefore)
     }
 
     fun saveFavorite(fav: Favorite) {
@@ -163,6 +172,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             recomputeRoute(saveRecent = false, quiet = true)
         }
         setBus(fav.bus)
+        setBusBefore(fav.busBefore)
         return journey != null
     }
 
@@ -171,7 +181,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.busLeg = leg
     }
 
+    private fun setBusBefore(leg: BusLeg?) {
+        busBefore = leg
+        prefs.busBefore = leg
+    }
+
     fun removeBusLeg() = setBus(null)
+    fun removeBusBefore() = setBusBefore(null)
+
+    /** 버스 정류장 목록에서 '근처' 표시 기준이 되는 지하철역 (전: 출발역, 후: 도착역) */
+    val busAnchor: Station? get() = if (busPickBefore) from else to
 
     fun clearSubway() {
         from = null; to = null
@@ -185,7 +204,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- 버스 검색 ----
 
-    fun openBusSearch() {
+    fun openBusSearch(before: Boolean) {
+        busPickBefore = before
         busRoute = null; busStops = emptyList(); busBoardIndex = null; busError = null
         screen = Screen.Bus
     }
@@ -237,7 +257,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             busBoardIndex = i
             return
         }
-        setBus(BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, busStops.subList(board, i + 1).toList()))
+        val leg = BusLeg(r.region, r.routeId, r.name, r.typeName, r.color, busStops.subList(board, i + 1).toList())
+        if (busPickBefore) setBusBefore(leg) else setBus(leg)
         screen = Screen.Main
         closeBusRoute()
     }
@@ -250,7 +271,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun swap() {
-        if (busLeg != null) { setBus(null); message = "방향을 바꿔서 버스 구간은 지웠어요" }
+        if (busLeg != null || busBefore != null) {
+            // 방향이 바뀌면 버스 구간은 맞지 않으므로 지웁니다.
+            setBus(null); setBusBefore(null)
+            message = "방향을 바꿔서 버스 구간은 지웠어요"
+        }
         val f = from
         from = to; to = f
         recomputeRoute(saveRecent = true)

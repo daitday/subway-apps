@@ -49,9 +49,11 @@ data class Route(val stops: List<RouteStop>) {
     val busHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && stops[it + 1].station.isBus }
     val hasBus: Boolean get() = stops.any { it.station.isBus }
 
-    /** 내려야 하는 지점들: 지하철 → 버스로 갈아타는 지하철역, 그리고 최종 목적지 */
+    /** 내려야 하는 지점들: 버스↔지하철(또는 버스↔버스)로 갈아타는 곳, 그리고 최종 목적지 */
     fun legEnds(): List<Int> =
-        (0 until stops.lastIndex).filter { isWalk(it) && !stops[it].station.isBus } + stops.lastIndex
+        (0 until stops.lastIndex).filter {
+            stops[it + 1].transferFrom != null && (stops[it].station.isBus || stops[it + 1].station.isBus)
+        } + stops.lastIndex
 
     /** 출발역에서 처음 타는 노선의 진행 방향(첫 환승역 또는 도착역) */
     fun firstDirection(): Station {

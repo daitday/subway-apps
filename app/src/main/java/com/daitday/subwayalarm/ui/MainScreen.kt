@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.daitday.subwayalarm.data.BusLeg
 import com.daitday.subwayalarm.data.Favorite
 import com.daitday.subwayalarm.data.Journey
 import com.daitday.subwayalarm.data.Line
@@ -73,7 +74,7 @@ fun MainScreen(
     onShowInfo: () -> Unit,
     onEditFavorite: (Favorite?) -> Unit,
     onStartFavorite: (Favorite) -> Unit,
-    onAddBus: () -> Unit,
+    onAddBus: (before: Boolean) -> Unit,
 ) {
     val route = vm.route
     val journey = vm.journey
@@ -157,6 +158,14 @@ fun MainScreen(
                 }
             }
 
+            // 지하철 타기 전에 탈 버스
+            val busBefore = vm.busBefore
+            if (busBefore != null) {
+                BusLegRow(busBefore, isActive, onClick = { onAddBus(true) }, onRemove = vm::removeBusBefore)
+            } else if (!isActive && route != null) {
+                AddBusButton("+ 지하철 타기 전 버스") { onAddBus(true) }
+            }
+
             val fromLine = route?.stops?.first()?.line ?: vm.from?.let { vm.data.linesOf(it).firstOrNull() }
             val toLine = route?.let { it.segmentLine(it.stops.lastIndex - 1) } ?: vm.to?.let { vm.data.linesOf(it).firstOrNull() }
             StationField(
@@ -179,37 +188,11 @@ fun MainScreen(
                 vm.screen = Screen.Pick(PickTarget.TO)
             }
 
-            // 버스 구간
+            // 지하철에서 내린 뒤 탈 버스
             if (busLeg != null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("버스", color = AppColors.TextSecondary, fontSize = 18.sp, modifier = Modifier.width(60.dp))
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .border(BorderStroke(1.5.dp, AppColors.Button), RoundedCornerShape(20.dp))
-                            .clickable(enabled = !isActive, onClick = onAddBus)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LineBadge(Journey.busLine(busLeg), 28.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text("${busLeg.stops.size - 1}정류장", color = AppColors.TextSecondary, fontSize = 15.sp)
-                            Spacer(Modifier.weight(1f))
-                            if (!isActive) {
-                                IconButton(onClick = vm::removeBusLeg, modifier = Modifier.size(28.dp)) {
-                                    Icon(Icons.Default.Close, "버스 구간 삭제", tint = AppColors.TextSecondary)
-                                }
-                            }
-                        }
-                        Text("${busLeg.board.name} → ${busLeg.alight.name}", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                    }
-                }
+                BusLegRow(busLeg, isActive, onClick = { onAddBus(false) }, onRemove = vm::removeBusLeg)
             } else if (!isActive) {
-                TextButton(onClick = onAddBus, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.DirectionsBus, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (route != null) "+ 내린 뒤 탈 버스 추가" else "+ 버스만 타는 경로 만들기", fontSize = 16.sp)
-                }
+                AddBusButton(if (route != null) "+ 지하철 내린 뒤 탈 버스" else "+ 버스만 타는 경로 만들기") { onAddBus(false) }
             }
 
             if (journey != null) {
@@ -358,5 +341,41 @@ private fun BigButton(
         Icon(icon, null, Modifier.size(28.dp))
         Spacer(Modifier.width(12.dp))
         Text(text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun AddBusButton(text: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Default.DirectionsBus, null)
+        Spacer(Modifier.width(8.dp))
+        Text(text, fontSize = 16.sp)
+    }
+}
+
+@Composable
+private fun BusLegRow(leg: BusLeg, isActive: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("버스", color = AppColors.TextSecondary, fontSize = 18.sp, modifier = Modifier.width(60.dp))
+        Column(
+            Modifier
+                .weight(1f)
+                .border(BorderStroke(1.5.dp, AppColors.Button), RoundedCornerShape(20.dp))
+                .clickable(enabled = !isActive, onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LineBadge(Journey.busLine(leg), 28.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("${leg.stops.size - 1}정류장", color = AppColors.TextSecondary, fontSize = 15.sp)
+                Spacer(Modifier.weight(1f))
+                if (!isActive) {
+                    IconButton(onClick = onRemove, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, "버스 구간 삭제", tint = AppColors.TextSecondary)
+                    }
+                }
+            }
+            Text("${leg.board.name} → ${leg.alight.name}", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2)
+        }
     }
 }

@@ -214,11 +214,11 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                     else -> vm.newFavoriteForCurrent()?.let { it to true }
                 }
             },
-            onAddBus = {
+            onAddBus = { before ->
                 if (!vm.hasBusKey) {
                     vm.message = "먼저 메뉴 → 설정에서 공공데이터포털 인증키를 입력해 주세요"
                     showSettings = true
-                } else vm.openBusSearch()
+                } else vm.openBusSearch(before)
             },
             onStartFavorite = { fav -> if (vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING) },
         )

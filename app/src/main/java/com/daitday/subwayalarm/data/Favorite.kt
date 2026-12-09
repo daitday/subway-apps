@@ -19,13 +19,19 @@ data class Favorite(
     val days: Int = WEEKDAYS,
     /** 지하철 다음에 탈 버스 구간 (없으면 null). [from]/[to]가 비어 있으면 버스만 타는 경로 */
     val bus: BusLeg? = null,
+    /** 지하철 타기 전에 탈 버스 구간 */
+    val busBefore: BusLeg? = null,
 ) {
     val title: String
         get() = name.ifBlank { summary }
 
     val summary: String
         get() = buildString {
-            if (from.isNotEmpty()) append("$from → $to")
+            if (busBefore != null) append("${busBefore.routeName}번 ${busBefore.board.name}")
+            if (from.isNotEmpty()) {
+                if (isNotEmpty()) append(" → ")
+                append("$from → $to")
+            }
             if (bus != null) {
                 if (isNotEmpty()) append(" → ")
                 append("${bus.routeName}번 ${bus.alight.name}")
@@ -49,6 +55,7 @@ data class Favorite(
         .put("id", id).put("name", name).put("from", from).put("to", to)
         .put("reminder", reminder).put("hour", hour).put("minute", minute).put("days", days)
         .put("bus", bus?.toJson() ?: JSONObject.NULL)
+        .put("busBefore", busBefore?.toJson() ?: JSONObject.NULL)
 
     companion object {
         const val WEEKDAYS = 0b0011111
@@ -66,6 +73,7 @@ data class Favorite(
             minute = o.optInt("minute", 0),
             days = o.optInt("days", WEEKDAYS),
             bus = BusLeg.fromJson(o.optJSONObject("bus")),
+            busBefore = BusLeg.fromJson(o.optJSONObject("busBefore")),
         )
 
         fun listToJson(list: List<Favorite>): String = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
