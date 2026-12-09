@@ -40,6 +40,8 @@ sealed interface Screen {
     data object About : Screen
     /** 기상·출발 알람, 아침 준비, 여유 시간 */
     data object Alarm : Screen
+    /** 알람 편집. id = null 이면 새 알람 */
+    data class AlarmEdit(val id: Long?) : Screen
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -398,52 +400,103 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (on && !planByArrival) setPlanMode(true) else rescheduleDeparture()
     }
 
-    /** 다음에 울릴 첫 알람 (기상 또는 출발) */
-    fun nextAlarmText(): String? {
-        val leave = DepartureAlarm.nextLeave(prefs) ?: return null
-        if (!wakeAlarmOn && !departAlarmOn) return null
-        val at = if (wakeAlarmOn) leave.minusMinutes(routineMinutes.toLong()) else leave.minusMinutes(5)
-        val today = java.time.LocalDate.now()
-        val day = when (at.toLocalDate()) { today -> "오늘"; today.plusDays(1) -> "내일"; else -> "${at.monthValue}/${at.dayOfMonth}" }
-        return "%s %02d:%02d %s".format(day, at.hour, at.minute, if (wakeAlarmOn) "기상" else "출발 5분 전")
-    }
-
-    /** 알람 한 줄 요약: "⏰ 07:20 기상 · 🏠 08:05 출발 · 📍 09:00 (평일)" */
-    fun alarmSummary(): String {
-        val targetMin = if (planByArrival && planMinute >= 0) planMinute else 9 * 60
-        val target = java.time.LocalTime.of(0, 0).plusMinutes(targetMin.toLong())
-        val leave = target.minusSeconds(built.totalSeconds(legMinutes).toLong()).minusMinutes(bufferMinutes.toLong())
-        val wake = leave.minusMinutes(routineMinutes.toLong())
-        val rep = when (departRepeat) { 0 -> "한 번"; 1 -> "평일"; else -> "매일" }
-        fun f(t: java.time.LocalTime) = "%02d:%02d".format(t.hour, t.minute)
-        return buildString {
-            if (wakeAlarmOn || !departAlarmOn) append("⏰ ${f(wake)} 기상 · ")
-            append("🏠 ${f(leave)} 출발 · 📍 ${f(target)}")
-            if (wakeAlarmOn || departAlarmOn) append(" ($rep)")
-        }
-    }
     fun setRepeat(r: Int) { departRepeat = r; prefs.departRepeat = r; rescheduleDeparture() }
 
-    /** 경로·시간이 바뀔 때마다 '나갈 시각'을 다시 계산해서 알림을 다시 예약 */
-    private fun rescheduleDeparture() {
-        val total = built.totalSeconds(legMinutes)
-        prefs.departOffsetSec = total + bufferMinutes * 60
-        prefs.departSummary = plan.summary()
-        DepartureAlarm.schedule(getApplication<Application>())
-        // 한 번만 알림이 이미 울려서 꺼졌을 수 있으니 화면 상태도 맞춤
-        departAlarmOn = prefs.departAlarmOn
-        wakeAlarmOn = prefs.wakeAlarmOn
+    // ================= 알람 목록 =================
+
+    var alarms by mutableStateOf(prefs.alarms)
+        private set
+
+    /** 알람이 쓰는 경로: 고른 저장 경로, 없거나 지워졌으면 지금 '내 경로' */
+    fun planFor(a: com.daitday.subwayalarm.data.AlarmItem): Plan =
+        a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id }?.effectivePlan() } ?: plan
+
+    fun planNameFor(a: com.daitday.subwayalarm.data.AlarmItem): String =
+        a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id }?.title } ?: "지금 내 경로"
+
+    /** 이동 시간·아침 준비·요약을 지금 값으로 다시 계산 */
+    fun withComputed(a: com.daitday.subwayalarm.data.AlarmItem): com.daitday.subwayalarm.data.AlarmItem {
+        val p = planFor(a)
+        return a.copy(offsetSec = p.build(data).totalSeconds(legMinutes), routineMin = routineMinutes, summary = p.summary())
     }
 
-    /** 다음 '나갈 시각' 표시용 */
-    fun nextLeaveText(): String? = DepartureAlarm.nextLeave(prefs)?.let {
+    /** 경로·내 기록·아침 준비가 바뀌면 모든 알람 시각을 다시 계산해서 다시 예약 */
+    private fun rescheduleDeparture() {
+        val list = prefs.alarms.map { withComputed(it) }
+        prefs.alarms = list
+        DepartureAlarm.schedule(getApplication<Application>())
+        alarms = prefs.alarms   // 한 번만 알람이 울려 꺼졌을 수 있으니 다시 읽음
+    }
+
+    fun refreshAlarms() { alarms = prefs.alarms }
+
+    /** 새 알람 기본값 (편집 화면에서 저장해야 실제로 생김) */
+    fun newAlarmDraft(): com.daitday.subwayalarm.data.AlarmItem = withComputed(
+        com.daitday.subwayalarm.data.AlarmItem(
+            id = System.currentTimeMillis(),
+            targetMinute = if (planMinute >= 0) planMinute else 9 * 60,
+            bufferMin = bufferMinutes,
+            sound = wakeSound, soundName = wakeSoundName,
+        )
+    )
+
+    /** 저장: 있으면 바꾸고 없으면 추가. @return 다음 알람 안내 문구 */
+    fun saveAlarm(a: com.daitday.subwayalarm.data.AlarmItem): String {
+        val item = withComputed(a.copy(enabled = true))
+        val list = if (alarms.any { it.id == item.id }) alarms.map { if (it.id == item.id) item else it } else alarms + item
+        prefs.alarms = list
+        DepartureAlarm.schedule(getApplication<Application>())
+        alarms = prefs.alarms
+        return untilText(item) ?: "알람을 저장했어요"
+    }
+
+    fun deleteAlarm(id: Long) {
+        prefs.alarms = alarms.filterNot { it.id == id }
+        DepartureAlarm.schedule(getApplication<Application>())
+        alarms = prefs.alarms
+        message = "알람을 삭제했어요"
+    }
+
+    fun setAlarmEnabled(id: Long, on: Boolean) {
+        prefs.alarms = alarms.map { if (it.id == id) withComputed(it.copy(enabled = on)) else it }
+        DepartureAlarm.schedule(getApplication<Application>())
+        alarms = prefs.alarms
+        if (on) alarms.firstOrNull { it.id == id }?.let { untilText(it) }?.let { message = it }
+    }
+
+    /** "⏰ 7시간 52분 후에 깨워드릴게요" */
+    fun untilText(a: com.daitday.subwayalarm.data.AlarmItem): String? {
+        val first = DepartureAlarm.nextFirstRing(a) ?: return null
+        val mins = java.time.Duration.between(java.time.LocalDateTime.now(), first).toMinutes().coerceAtLeast(0)
+        val h = mins / 60; val m = mins % 60
+        val span = if (h > 0) "${h}시간 ${m}분" else "${m}분"
+        return if (a.wakeOn) "⏰ $span 후에 깨워드릴게요" else "🏠 $span 후에 출발 알림을 드릴게요"
+    }
+
+    /** 가장 가까운 알람 (메인 카드용) */
+    fun nextAlarm(): Pair<com.daitday.subwayalarm.data.AlarmItem, java.time.LocalDateTime>? =
+        alarms.filter { it.enabled }.mapNotNull { a -> DepartureAlarm.nextFirstRing(a)?.let { a to it } }.minByOrNull { it.second }
+
+    /** 시간 계획 카드의 바로가기 요약 */
+    fun alarmSummary(): String {
+        val next = nextAlarm() ?: return if (alarms.isEmpty()) "알람 없음 · 눌러서 만들기" else "켜진 알람 없음"
+        val (a, at) = next
         val today = java.time.LocalDate.now()
-        val day = when (it.toLocalDate()) {
-            today -> "오늘"
-            today.plusDays(1) -> "내일"
-            else -> "${it.monthValue}/${it.dayOfMonth}"
-        }
-        "%s %02d:%02d".format(day, it.hour, it.minute)
+        val day = when (at.toLocalDate()) { today -> "오늘"; today.plusDays(1) -> "내일"; else -> "${at.monthValue}/${at.dayOfMonth}" }
+        val clock = "%02d:%02d".format(at.hour, at.minute)
+        return "다음: $day $clock · 📍 ${com.daitday.subwayalarm.data.AlarmItem.hhmm(a.targetMinute)} ${a.name.ifBlank { "도착" }}"
+    }
+
+    /** 출발 알림을 눌러 열렸을 때 이 알람의 경로·시각으로 추적 */
+    var pendingAlarmId by mutableStateOf<Long?>(null)
+
+    /** 알람의 경로와 약속 시각을 지금 계획으로 불러옴 (추적·계획 대비 비교용) */
+    fun applyAlarm(id: Long) {
+        val a = alarms.firstOrNull { it.id == id } ?: return
+        updatePlan(planFor(a).legs)
+        planByArrival = true; prefs.planByArrival = true
+        planMinute = a.targetMinute; prefs.planMinuteOfDay = a.targetMinute
+        bufferMinutes = a.bufferMin; prefs.bufferMinutes = a.bufferMin
     }
 
     /** 출발 알림을 눌러 열렸을 때 현재 계획으로 바로 추적 시작 */
@@ -536,6 +589,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         favorites = favorites.filterNot { it.id == id }
         prefs.saveFavorites(favorites)
         ReminderScheduler.cancel(getApplication<Application>(), id)
+        // 이 경로를 쓰던 알람은 '지금 내 경로'로 다시 계산
+        rescheduleDeparture()
     }
 
     /** @return 경로를 불러왔으면 true */

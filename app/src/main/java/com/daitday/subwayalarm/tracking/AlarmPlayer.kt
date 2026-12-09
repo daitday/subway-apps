@@ -48,8 +48,7 @@ object AlarmPlayer {
 
     /** 도착 알람: 반복 진동 + (설정 시) 알람음 */
     /** 기상 알람: 고른 벨소리를 점점 크게, 끌 때까지(최대 5분) + 진동. 벨소리 재생이 안 되면 기본 알람음 */
-    fun wake(context: Context) {
-        val key = com.daitday.subwayalarm.data.Prefs(context).wakeSound
+    fun wake(context: Context, key: String) {
         appContext = context.applicationContext
         stopInternal(context)
         if (!WakeSound.play(context, key, loop = true, rampUp = true)) {
@@ -100,5 +99,7 @@ object AlarmPlayer {
 class AlarmStopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         AlarmPlayer.stop(context)
+        // 눌린 알림도 닫기
+        intent.getIntExtra("nid", -1).takeIf { it >= 0 }?.let { NotificationManagerCompat.from(context).cancel(it) }
     }
 }

@@ -157,6 +157,31 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("wakeAlarm", false)
         set(v) = sp.edit().putBoolean("wakeAlarm", v).apply()
 
+    /** 알람 목록. 처음이면 예전 단일 알람 설정에서 하나 만들어 옮김 */
+    var alarms: List<AlarmItem>
+        get() = AlarmItem.listFromJson(sp.getString("alarms", null)) ?: migrateAlarm()
+        set(v) = sp.edit().putString("alarms", AlarmItem.listToJson(v)).apply()
+
+    private fun migrateAlarm(): List<AlarmItem> {
+        val list = if ((wakeAlarmOn || departAlarmOn) && planMinuteOfDay >= 0) {
+            listOf(
+                AlarmItem(
+                    id = System.currentTimeMillis(), enabled = true, targetMinute = planMinuteOfDay,
+                    days = when (departRepeat) { 0 -> 0; 1 -> Favorite.WEEKDAYS; else -> Favorite.EVERYDAY },
+                    wakeOn = wakeAlarmOn, departOn = departAlarmOn, sound = wakeSound, soundName = wakeSoundName,
+                    bufferMin = bufferMinutes,
+                )
+            )
+        } else emptyList()
+        alarms = list
+        return list
+    }
+
+    /** 예약해 둔 알람들의 요청 코드 (취소할 때 사용) */
+    var scheduledCodes: Set<Int>
+        get() = sp.getStringSet("alarmCodes", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
+        set(v) = sp.edit().putStringSet("alarmCodes", v.map { it.toString() }.toSet()).apply()
+
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))
 
     fun saveFavorites(list: List<Favorite>) {

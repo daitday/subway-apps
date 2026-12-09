@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
     /** 즐겨찾기 알림에서 열린 경우 자동 추적 시작 예약 */
     private fun handleIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(DepartureAlarm.EXTRA_START_PLAN, false) == true) {
+            intent.getLongExtra(DepartureAlarm.EXTRA_ALARM_ID, -1).takeIf { it >= 0 }?.let { vm.pendingAlarmId = it }
             vm.pendingStartPlan = true
             intent.removeExtra(DepartureAlarm.EXTRA_START_PLAN)
         }
@@ -208,6 +209,8 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         if (!vm.pendingStartPlan) return@LaunchedEffect
         vm.pendingStartPlan = false
         vm.stopAlarm()
+        // 그 알람의 경로·약속 시각으로 맞춘 뒤 추적
+        vm.pendingAlarmId?.let { vm.applyAlarm(it); vm.pendingAlarmId = null }
         vm.screen = Screen.Main
         if (!tracking.active && vm.journey != null) requestThen(PendingAction.START_TRACKING)
     }
@@ -266,7 +269,10 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         }
         is Screen.Alarm -> {
             BackHandler { vm.screen = Screen.Main }
-            AlarmScreen(vm, onBack = { vm.screen = Screen.Main })
+            AlarmListScreen(vm, onBack = { vm.screen = Screen.Main }, onEdit = { id -> vm.screen = Screen.AlarmEdit(id) })
+        }
+        is Screen.AlarmEdit -> {
+            AlarmEditScreen(vm, s.id, onClose = { vm.screen = Screen.Alarm })
         }
         is Screen.Help -> {
             BackHandler { vm.screen = Screen.Main }
