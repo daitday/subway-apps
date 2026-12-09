@@ -176,6 +176,10 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             if (action == PendingAction.START_TRACKING && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
+            // 탑승 자동 감지(걷기 → 차량). 거절해도 추적은 됨
+            if (action == PendingAction.START_TRACKING && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(Manifest.permission.ACTIVITY_RECOGNITION)
+            }
         }
         val missing = perms.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
         if (missing.isEmpty()) {

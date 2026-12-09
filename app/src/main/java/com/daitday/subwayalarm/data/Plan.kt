@@ -71,6 +71,18 @@ class BuiltPlan(val route: Route?, val items: List<TimeItem>, val problems: List
 
     fun totalSeconds(overrides: Map<String, Int>): Int = items.sumOf { itemSeconds(it, overrides) }
 
+    /** i 지점에서 탈 때 기다리는 시간(초). 탑승 시작 지점만 0보다 큼 */
+    fun waitSecondsByIndex(overrides: Map<String, Int>): DoubleArray {
+        val r = route ?: return DoubleArray(0)
+        val out = DoubleArray(r.stops.size)
+        for (it in items) if (it.kind == TimeItem.Kind.WAIT && it.start in out.indices) out[it.start] += itemSeconds(it, overrides).toDouble()
+        return out
+    }
+
+    /** 첫 탑승 전 걷기(집 → 정류장) 시간(초) */
+    fun homeWalkSeconds(overrides: Map<String, Int>): Int =
+        items.filter { it.start < 0 }.sumOf { itemSeconds(it, overrides) }
+
     /**
      * 추적 중 시간 추정에 쓰는 i → i+1 구간별 예상 시간(초).
      * - 탑승 구간: 거리 추정값, 내 기록이 있으면 그 비율로 늘이거나 줄임

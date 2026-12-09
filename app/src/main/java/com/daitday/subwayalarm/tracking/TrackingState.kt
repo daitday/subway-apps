@@ -16,6 +16,10 @@ data class TrackingSnapshot(
     val hasFix: Boolean = false,
     /** 아직 GPS가 경로 위 지점을 확인하지 못함 → '탔어요' 버튼 표시 */
     val awaitingFirstFix: Boolean = false,
+    /** 남은 시간(초): 시간 계획 × 오늘 실제 속도 */
+    val remainingSec: Int = 0,
+    /** 실제 ÷ 계획 (1.2 = 20% 느림), 아직 모르면 null */
+    val paceRatio: Double? = null,
 )
 
 /** 서비스와 화면이 함께 보는 추적 상태 */

@@ -178,8 +178,8 @@ fun MainScreen(
                 if (currentIndex != null) {
                     TrackingStatus(
                         journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking,
-                        built.remainingSeconds(currentIndex, vm.legMinutes),
-                        onBoarded = vm::boarded,
+                        if (tracking.remainingSec > 0) tracking.remainingSec else built.remainingSeconds(currentIndex, vm.legMinutes),
+                        onBoarded = {},
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -296,22 +296,13 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot,
                 .fillMaxWidth()
                 .background(AppColors.Button.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text("📡 $current 확인 중…", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("📡 출발 감지 중…", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "GPS가 승차 지점을 확인하면 추적이 시작돼요. 걷거나 기다리는 동안엔 알림이 울리지 않아요.",
+                "$current 에서 타면 자동으로 알아채요 (GPS·움직임·역 진입 감지). 걷거나 기다리는 동안엔 하차 알림이 울리지 않아요.",
                 fontSize = 14.sp, color = AppColors.TextSecondary,
             )
-            Text(
-                "지하 역이라 GPS가 안 잡히면, 탄 뒤에 눌러주세요 👇",
-                fontSize = 14.sp, color = AppColors.TextSecondary,
-            )
-            Button(
-                onClick = onBoarded,
-                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("🚏 탔어요", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
         }
         return
     }
@@ -335,6 +326,15 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot,
                 "남은 시간 ${formatDuration(remainingSec)} · ${arrivalClock(remainingSec)} 도착 예정",
                 fontSize = 16.sp, color = AppColors.TextPrimary,
             )
+            t.paceRatio?.let { p ->
+                val pct = ((p - 1.0) * 100).toInt()
+                if (kotlin.math.abs(pct) >= 5) {
+                    Text(
+                        if (pct > 0) "🐢 오늘은 계획보다 ${pct}% 느려요 (반영됨)" else "🐇 오늘은 계획보다 ${-pct}% 빨라요 (반영됨)",
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
+                    )
+                }
+            }
         }
         Text(gps, color = AppColors.TextSecondary, fontSize = 14.sp)
     }

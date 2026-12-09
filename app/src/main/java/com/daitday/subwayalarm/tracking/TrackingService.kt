@@ -51,13 +51,70 @@ class TrackingService : Service() {
     private var tracker: StationTracker? = null
     private val firedAlerts = HashSet<String>()
 
+    private var motion: MotionSensors? = null
+    private var lastLat = 0.0
+    private var lastLon = 0.0
+    private var lastLocAt = 0L
+
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val t = tracker ?: return
             val loc = result.lastLocation ?: return
-            val changed = t.onLocation(loc.latitude, loc.longitude, loc.accuracy, SystemClock.elapsedRealtime())
+            val now = SystemClock.elapsedRealtime()
+            if (loc.accuracy < 300) { lastLat = loc.latitude; lastLon = loc.longitude; lastLocAt = now }
+            var changed = t.onLocation(loc.latitude, loc.longitude, loc.accuracy, now)
+            // 버스: 경로를 따라 시속 15km 이상으로 움직이면 탑승으로 봄 (버튼 없이)
+            if (loc.hasSpeed() && loc.speed >= BUS_BOARD_SPEED_MS && loc.accuracy < 100 && nearUpcomingBusStop(loc.latitude, loc.longitude)) {
+                changed = t.onBoarded(now) || changed
+            }
             TrackingState.update { it.copy(accuracy = loc.accuracy, hasFix = true) }
             if (changed) onProgress()
+        }
+    }
+
+    /** 현재 위치가 다음 버스 탑승 구간의 정류장 근처(400m)인지 */
+    private fun nearUpcomingBusStop(lat: Double, lon: Double): Boolean {
+        val r = route ?: return false
+        val t = tracker ?: return false
+        val from = t.currentIndex
+        val to = minOf(r.stops.lastIndex, from + 3)
+        return (from..to).any { i ->
+            val st = r.stops[i].station
+            st.isBus && SubwayData.distanceMeters(lat, lon, st.lat, st.lon) < 400
+        }
+    }
+
+    /** 센서 신호 처리 */
+    private val motionListener = object : MotionListener {
+        override fun onVehicleEnter() {
+            scope.launch { if (tracker?.onBoarded(SystemClock.elapsedRealtime()) == true) onProgress() }
+        }
+
+        override fun onTrainStop() {
+            scope.launch {
+                val t = tracker ?: return@launch
+                // GPS가 30초 넘게 안 잡히는 지하철 탑승 중일 때만
+                if (SystemClock.elapsedRealtime() - t.lastFixAt < 30_000) return@launch
+                if (t.onTrainStop(SystemClock.elapsedRealtime())) onProgress()
+            }
+        }
+
+        override fun onDescend() {
+            scope.launch {
+                val r = route ?: return@launch
+                val t = tracker ?: return@launch
+                val now = SystemClock.elapsedRealtime()
+                // 다음 지하철 승차 역 찾기 (현재 위치부터 앞쪽에서 처음 나오는 지하철 탑승 시작 지점)
+                val idx = (t.currentIndex..r.stops.lastIndex).firstOrNull { i ->
+                    !r.stops[i].station.isBus && (t.isRideStart(i) || t.isSubwayRide(i))
+                } ?: return@launch
+                val st = r.stops[idx].station
+                // 최근 위치가 그 역 근처(500m)였거나, 위치를 모르면 출발 전 상태일 때만 인정
+                val near = lastLocAt > 0 && now - lastLocAt < 180_000 &&
+                    SubwayData.distanceMeters(lastLat, lastLon, st.lat, st.lon) < 500
+                if (!near && !(lastLocAt == 0L && t.awaitingFirstFix)) return@launch
+                if (t.onStationEntered(idx, now)) onProgress()
+            }
         }
     }
 
@@ -111,7 +168,15 @@ class TrackingService : Service() {
         // 시간 추정은 시간 계획의 구간별 시간(내 기록·대기·환승 걷기 반영)을 따름
         val segments = b?.expectedSegmentSeconds(prefs.legMinutes())?.takeIf { it.size == r.stops.lastIndex }
             ?: DoubleArray(r.stops.lastIndex) { r.segmentSeconds(it) }
-        tracker = StationTracker(r, true, segments, SystemClock.elapsedRealtime())
+        val overrides = prefs.legMinutes()
+        val waits = b?.waitSecondsByIndex(overrides)?.takeIf { it.size == r.stops.size } ?: DoubleArray(r.stops.size)
+        val startAt = SystemClock.elapsedRealtime()
+        val arriveAt = startAt + (b?.homeWalkSeconds(overrides) ?: 0) * 1000L
+        // 계획상 승차 시각 + 3분이 지나도 아무 신호가 없으면 계획대로 탔다고 가정
+        val fallbackAt = arriveAt + (waits.getOrElse(0) { 0.0 } * 1000).toLong() + FALLBACK_GRACE_MS
+        tracker = StationTracker(r, true, segments, waits, startAt, arriveAt, fallbackAt)
+        motion?.stop()
+        motion = MotionSensors(this, motionListener).also { it.start() }
         firedAlerts.clear()
         AlarmPlayer.stop(this)
         TrackingState.update {
@@ -163,17 +228,26 @@ class TrackingService : Service() {
         val current = r.stops[idx].station.name
         val sound = prefs.soundEnabled
 
+        // 지하철 탑승 중 GPS가 끊기면 가속도 정차 세기를 켬
+        motion?.setTrainStopDetection(!t.awaitingFirstFix && t.isSubwayRide(idx))
+
+        // 남은 시간: 시간 계획 기준 × 오늘 실제 속도
+        val baseRemain = built?.remainingSeconds(idx, prefs.legMinutes()) ?: r.estimateSeconds(idx, prefs.legMinutes())
+        val remainSec = (baseRemain * (t.paceRatio ?: 1.0)).toInt()
         TrackingState.update {
-            it.copy(currentIndex = idx, estimated = t.estimated, arrived = remaining == 0 && !t.estimated, awaitingFirstFix = t.awaitingFirstFix)
+            it.copy(
+                currentIndex = idx, estimated = t.estimated, arrived = remaining == 0 && !t.estimated,
+                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = t.paceRatio,
+            )
         }
 
         // 추적 알림 갱신
-        val text = if (t.awaitingFirstFix) "${r.stops[0].station.name} 확인 중 · GPS가 안 잡히면 '탔어요'를 누르세요"
+        val text = if (t.awaitingFirstFix) "출발 감지 중 · ${r.stops[0].station.name}에서 타면 자동으로 추적해요"
         else if (remaining == 0) "도착: ${r.to.name}"
-        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(built?.remainingSeconds(idx, prefs.legMinutes()) ?: r.estimateSeconds(idx, prefs.legMinutes()))} 남음"
+        else "현재 ${current}${if (t.estimated) "(추정)" else ""} · ${remaining}정거장 · ${formatDuration(remainSec)} 남음"
         NotificationManagerCompat.from(this).let { nm ->
             if (Notifications.canPost(this)) {
-                try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text, showBoarded = t.awaitingFirstFix)) } catch (_: SecurityException) {}
+                try { nm.notify(Notifications.ID_TRACKING, Notifications.tracking(this, "${r.from.name} → ${r.to.name}", text)) } catch (_: SecurityException) {}
             }
         }
 
@@ -247,6 +321,7 @@ class TrackingService : Service() {
     }
 
     private fun finishAfterArrival() {
+        motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
         tickJob?.cancel()
         tracker = null
@@ -258,6 +333,7 @@ class TrackingService : Service() {
     }
 
     private fun stopTracking() {
+        motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
         tickJob?.cancel()
         tracker = null
@@ -278,6 +354,7 @@ class TrackingService : Service() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun onDestroy() {
+        motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
         scope.cancel()
         TrackingState.update { it.copy(active = false) }
@@ -288,6 +365,8 @@ class TrackingService : Service() {
         const val ACTION_START = "com.daitday.subwayalarm.START"
         const val ACTION_STOP = "com.daitday.subwayalarm.STOP"
         const val ACTION_BOARDED = "com.daitday.subwayalarm.BOARDED"
+        private const val BUS_BOARD_SPEED_MS = 4.2f   // 시속 15km
+        private const val FALLBACK_GRACE_MS = 180_000L
         private const val EXTRA_PLAN = "plan"
         private const val LOCATION_INTERVAL_MS = 5_000L
         private const val LOCATION_MIN_INTERVAL_MS = 2_000L
