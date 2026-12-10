@@ -263,6 +263,7 @@ private fun dayWord(d: java.time.LocalDate): String {
  * 하단 고정 [삭제] [취소] [저장], 저장 안 하고 나가면 확인.
  */
 @OptIn(ExperimentalMaterial3Api::class)
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -648,6 +649,7 @@ private fun PlanChoice(title: String, subtitle: String, selected: Boolean, onCli
 
 
 /** 준비 항목 시간 고르기: 자주 쓰는 분을 바로 누르거나 직접 입력 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun PrepMinutesDialog(item: RoutineItem, onSave: (String, Int) -> Unit, onDismiss: () -> Unit) {
     var label by remember { mutableStateOf(item.label) }
