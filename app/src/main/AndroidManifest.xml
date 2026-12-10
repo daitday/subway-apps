@@ -28,6 +28,12 @@
         android:theme="@style/Theme.SubwayAlarm"
         android:networkSecurityConfig="@xml/network_security_config">
 
+        <!-- 광고(AdMob) 앱 ID: 빌드 때 비밀값으로 넣음, 없으면 구글 테스트 ID -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
+
+
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"

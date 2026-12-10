@@ -259,7 +259,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var apiKeyGyeonggi by mutableStateOf(prefs.apiKeyGyeonggi)
         private set
-    private val busKeys get() = BusApi.Keys(apiKey, apiKeyGyeonggi)
+    /** 직접 넣은 키가 우선, 없으면 앱에 들어 있는 기본 키 (Play 버전) */
+    private val busKeys get() = BusApi.Keys(
+        apiKey.ifBlank { com.daitday.subwayalarm.BuildConfig.BUS_KEY_SEOUL },
+        apiKeyGyeonggi.ifBlank { com.daitday.subwayalarm.BuildConfig.BUS_KEY_GYEONGGI },
+    )
+    /** 앱에 기본 버스 키가 들어 있는지 (있으면 사용자가 키를 넣지 않아도 됨) */
+    val hasBuiltInBusKey: Boolean get() = com.daitday.subwayalarm.BuildConfig.BUS_KEY_SEOUL.isNotBlank() || com.daitday.subwayalarm.BuildConfig.BUS_KEY_GYEONGGI.isNotBlank()
     val hasBusKey: Boolean get() = !busKeys.isEmpty
 
     fun saveApiKeys(seoul: String, gyeonggi: String) {
