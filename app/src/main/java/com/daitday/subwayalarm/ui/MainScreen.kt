@@ -97,6 +97,15 @@ fun MainScreen(
     val isActive = tracking.active && trackingThisRoute
     val currentIndex = if (trackingThisRoute && (tracking.active || tracking.arrived)) tracking.currentIndex else null
     var showAdmin by remember { mutableStateOf(false) }
+    var applyAsk by remember { mutableStateOf(false) }
+    if (applyAsk && vm.draft != null) {
+        val saved = vm.favoriteForCurrent()
+        ApplySaveDialog(
+            savedTitle = saved?.title, savedName = saved?.name.orEmpty(), isReverse = vm.draftIsReverse,
+            onSave = { overwrite, name -> vm.applyDraftAndSave(overwrite, name); applyAsk = false },
+            onDismiss = { applyAsk = false },
+        )
+    }
 
     Column(
         Modifier
@@ -186,13 +195,7 @@ fun MainScreen(
             PlanLegList(vm, editable = !isActive, onAddBus = onAddBus)
 
             // 편집했으면: [되돌리기] [적용] (적용해야 시간·알람이 이 경로로 다시 계산·저장됨)
-            if (vm.draft != null) DraftBar(vm) {
-                // 적용하고, 이름을 확인·입력받아 저장 (불러온 저장 경로면 그 경로 이름을 고칠 수 있게)
-                val saved = vm.favoriteForCurrent()
-                vm.applyDraft()
-                val updated = saved?.let { s -> vm.favorites.find { it.id == s.id } }
-                if (updated != null) onEditFavorite(updated) else onSaveCurrent(false)
-            }
+            if (vm.draft != null) DraftBar(vm) { applyAsk = true }
             else if (vm.plan.legs.isNotEmpty() && !isActive) SaveRow(vm, onSaveCurrent, onEditFavorite)
 
             if (journey != null) {
@@ -589,7 +592,7 @@ private fun DraftBar(vm: AppViewModel, onApplyAndSave: () -> Unit) {
         Text("✏️ 경로를 바꿨어요 (아직 적용 전)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(
             "아래 시간표는 미리보기예요. [적용하고 저장]을 누르면 첫 탑승·집 나설 시각·기상 시각과 알람을 이 경로로 다시 계산하고 " +
-                (saved?.let { "저장한 '${it.title}'에 덮어 저장하고, 이름을 확인해요." } ?: "이름을 물어보고 저장 목록에 넣어요."),
+                (saved?.let { "이름을 정해 새 경로로 저장하거나 '${it.title}'에 덮어써요." } ?: "이름을 물어보고 저장 목록에 넣어요."),
             fontSize = 13.sp, color = AppColors.TextSecondary,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

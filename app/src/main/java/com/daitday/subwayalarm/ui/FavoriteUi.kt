@@ -221,3 +221,59 @@ fun ReverseSaveDialog(
         },
     )
 }
+
+
+/**
+ * [✓ 적용하고 저장]: 이름을 받아 저장. 불러온 저장 경로가 있으면 '덮어쓰기'와 '새 경로로 따로 저장' 중 고름.
+ * ⇅로 뒤집은 경로는 기본이 '새 경로로'(기존 경로가 지워지지 않게).
+ */
+@Composable
+fun ApplySaveDialog(
+    savedTitle: String?,
+    savedName: String,
+    isReverse: Boolean,
+    onSave: (overwrite: Boolean, name: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var overwrite by remember { mutableStateOf(savedTitle != null && !isReverse) }
+    val newDefault = if (isReverse && savedName.isNotBlank()) "${savedName.trim()} (돌아오는 길)".take(20) else ""
+    var name by remember { mutableStateOf(if (overwrite) savedName else newDefault) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("경로 저장") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (savedTitle != null) {
+                    ChoiceRow(!overwrite, "새 경로로 따로 저장", "'$savedTitle'은 그대로 두고 하나 더 만들어요") {
+                        if (overwrite) { overwrite = false; if (name == savedName) name = newDefault }
+                    }
+                    ChoiceRow(overwrite, "'$savedTitle'에 덮어쓰기", "저장해 둔 경로를 이 경로로 바꿔요") {
+                        if (!overwrite) { overwrite = true; if (name.isBlank() || name == newDefault) name = savedName }
+                    }
+                }
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(20) },
+                    label = { Text(if (isReverse) "이름 (예: 퇴근, 집에 가는 길)" else "이름 (예: 출근, 퇴근)") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                Text("저장하면 내 경로에 적용하고 첫 탑승·집 나설 시각·기상 시각과 알람을 다시 계산해요.", fontSize = 12.sp, color = AppColors.TextSecondary)
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(overwrite, name) }) { Text("저장") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+private fun ChoiceRow(selected: Boolean, title: String, detail: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.material3.RadioButton(selected = selected, onClick = onClick)
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            Text(detail, fontSize = 12.sp, color = AppColors.TextSecondary)
+        }
+    }
+}

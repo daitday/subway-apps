@@ -121,7 +121,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [되돌리기]: 편집 전 경로로 */
-    fun discardDraft() { draft = null }
+    fun discardDraft() { draft = null; draftIsReverse = false }
+
+    /** 지금 편집이 ⇅(역순 뒤집기)에서 시작됐는지 → 저장할 때 기본값을 '새 경로로 저장'으로 */
+    var draftIsReverse by mutableStateOf(false)
+        private set
+
+    /**
+     * [✓ 적용하고 저장] 확인 창의 결과.
+     * [overwrite]면 불러온 저장 경로를 이 경로·이름으로 바꾸고, 아니면 [name]으로 새 경로를 따로 저장(기존 경로는 그대로).
+     * 어느 쪽이든 내 경로에 적용하고 시간·알람을 다시 계산해요.
+     */
+    fun applyDraftAndSave(overwrite: Boolean, name: String) {
+        val d = draft ?: return
+        val saved = favoriteForCurrent()
+        val now = System.currentTimeMillis()
+        val clean = name.trim().take(20)
+        val fav = if (overwrite && saved != null) saved.copy(plan = d, name = clean)
+        else Favorite(
+            now, clean, "", "", plan = d, starred = saved?.starred ?: false, savedAt = now,
+            // 역순(돌아오는 길)은 약속 시각이 다르니 비움, 그 밖엔 지금 약속 시각 유지
+            targetMinute = if (draftIsReverse) null else (saved?.targetMinute ?: if (planByArrival && planMinute >= 0) planMinute else null),
+            bufferMin = saved?.bufferMin ?: bufferMinutes,
+        )
+        saveFavorite(fav)
+        draft = null
+        draftIsReverse = false
+        updatePlan(d.legs)
+        message = if (overwrite && saved != null) "적용했어요 · '${fav.title}'에 저장하고 시간·알람을 다시 계산했어요"
+        else "적용했어요 · '${fav.title}'(으)로 새로 저장했어요" + (saved?.let { " ('${it.title}'은 그대로)" } ?: "")
+    }
 
     fun removeLeg(id: Long) = editLegs(editingPlan.legs.filterNot { it.id == id })
 
@@ -185,6 +214,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!save) {
             if (a.fromEditing) {
                 editLegs(a.plan.legs)
+                draftIsReverse = true
                 message = "방향을 바꿨어요 (저장 안 함) · [적용]을 눌러야 시간·알람에 반영돼요"
             }
             return
