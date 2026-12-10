@@ -74,8 +74,6 @@ class MainActivity : ComponentActivity() {
         Notifications.createChannels(this)
         ReminderScheduler.createChannel(this)
         handleIntent(intent)
-        // 광고 동의 확인 후 광고 SDK 시작 (실패해도 앱 사용엔 영향 없음)
-        runCatching { Ads.init(this) }
         setContent {
             SubwayTheme {
                 // Surface가 글자·아이콘 기본색(밝은 색)을 정해 줍니다. 없으면 기본값이 검정이라 어두운 배경에서 안 보여요.
@@ -229,7 +227,7 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
     }
 
     when (val s = vm.screen) {
-        is Screen.Main -> Column(Modifier.fillMaxSize()) { Box(Modifier.weight(1f)) { MainScreen(
+        is Screen.Main -> MainScreen(
             vm = vm,
             tracking = tracking,
             onStartTracking = { requestThen(PendingAction.START_TRACKING) },
@@ -247,10 +245,7 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                 } else vm.openBusSearch(insertIndex, editLegId)
             },
             onStartFavorite = { fav -> if (vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING) },
-        ) }
-            // 광고는 메인 화면 맨 아래에만 (알람·추적 알림·다른 화면엔 없음)
-            AdBanner()
-        }
+        )
         is Screen.Pick -> {
             BackHandler { vm.screen = Screen.Main }
             SearchScreen(
@@ -381,10 +376,6 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                     }
                     Switch(checked = vm.voiceGuide, onCheckedChange = { vm.changeVoiceGuide(it) })
                 }
-                val act = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
-                if (act != null && Ads.ready && runCatching { Ads.privacyOptionsRequired(act) }.getOrDefault(false)) {
-                    TextButton(onClick = { Ads.showPrivacyOptions(act) }) { Text("광고 개인정보 설정") }
-                }
                 Text(
                     "환승 안내와 GPS가 약할 때 시간 추정은 자동이에요. 소리는 메인 화면 🔊 버튼으로 켜고 꺼요 (끄면 음성 없이 진동만).",
                     fontSize = 12.sp, color = AppColors.TextSecondary,
@@ -395,7 +386,7 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("버스 정보 인증키", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(when { vm.apiKey.isNotBlank() || vm.apiKeyGyeonggi.isNotBlank() -> "입력됨 "; vm.hasBuiltInBusKey -> "기본 키 "; else -> "" }, fontSize = 13.sp, color = AppColors.TextSecondary)
+                    Text(if (vm.hasBusKey) "입력됨 " else "", fontSize = 13.sp, color = AppColors.TextSecondary)
                     Text(if (showKeys) "▲" else "▼", color = AppColors.TextSecondary)
                 }
                 if (showKeys) {
@@ -410,8 +401,7 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                         singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     )
                     Text(
-                        if (vm.hasBuiltInBusKey) "앱에 기본 키가 들어 있어서 비워 둬도 버스 검색이 돼요. 직접 받은 키를 넣으면 그 키를 먼저 써요. 이 휴대폰에만 저장돼요."
-                        else "공공데이터포털 일반 인증키. 받는 방법은 메뉴 → 도움말을 보세요. 이 휴대폰에만 저장돼요.",
+                        "공공데이터포털 일반 인증키. 받는 방법은 메뉴 → 도움말을 보세요. 이 휴대폰에만 저장돼요.",
                         fontSize = 12.sp, color = AppColors.TextSecondary,
                     )
                 }

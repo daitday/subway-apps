@@ -10,5 +10,3 @@
 .cxx/
 *.apk
 *.aab
-/upload.jks
-/release-keys/

@@ -34,54 +34,10 @@ jobs:
           fi
 
       - name: Build APK
-        env:
-          BUS_KEY_SEOUL: ${{ secrets.BUS_KEY_SEOUL }}
-          BUS_KEY_GYEONGGI: ${{ secrets.BUS_KEY_GYEONGGI }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "subway-alarm-v${{ steps.ver.outputs.version }}.apk"
-
-      # Play 스토어 업로드용 번들(.aab): 비공개 업로드 키 비밀값이 있을 때만 서명해서 만듭니다.
-      - name: Build Play bundle (AAB)
-        id: aab
-        env:
-          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
-          UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.UPLOAD_KEYSTORE_PASSWORD }}
-          UPLOAD_KEY_ALIAS: ${{ secrets.UPLOAD_KEY_ALIAS }}
-          UPLOAD_KEY_PASSWORD: ${{ secrets.UPLOAD_KEY_PASSWORD }}
-          BUS_KEY_SEOUL: ${{ secrets.BUS_KEY_SEOUL }}
-          BUS_KEY_GYEONGGI: ${{ secrets.BUS_KEY_GYEONGGI }}
-          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
-          ADMOB_BANNER_ID: ${{ secrets.ADMOB_BANNER_ID }}
-        run: |
-          if [ -z "$UPLOAD_KEYSTORE_BASE64" ]; then
-            echo "업로드 키 비밀값이 없어 AAB는 건너뜁니다 (서명 없는 확인용 빌드만)."
-            ./gradlew --no-daemon bundleRelease
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > upload.jks
-            ./gradlew --no-daemon bundleRelease
-            rm -f upload.jks
-            cp app/build/outputs/bundle/release/app-release.aab "jigaknono-v${{ steps.ver.outputs.version }}.aab"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      # 출시 버전 확인용 APK: Play 버전과 같은 설정(앱 ID com.daitday.jigaknono, 최적화·광고·API 36)으로 빌드,
-      # 공용 키로 서명해 휴대폰에 바로 설치 가능 (GitHub 설치판과 따로 설치됨)
-      - name: Build release test APK
-        env:
-          BUS_KEY_SEOUL: ${{ secrets.BUS_KEY_SEOUL }}
-          BUS_KEY_GYEONGGI: ${{ secrets.BUS_KEY_GYEONGGI }}
-        run: |
-          ./gradlew --no-daemon assembleRelease -PtestSign
-          cp app/build/outputs/apk/release/app-release.apk "jigaknono-release-test-v${{ steps.ver.outputs.version }}.apk"
-
-      - uses: actions/upload-artifact@v4
-        if: steps.aab.outputs.signed == 'true'
-        with:
-          name: jigaknono-play-v${{ steps.ver.outputs.version }}
-          path: jigaknono-v${{ steps.ver.outputs.version }}.aab
 
       - uses: actions/upload-artifact@v4
         with:
@@ -97,6 +53,4 @@ jobs:
           name: 지각노노 v${{ steps.ver.outputs.version }}
           make_latest: true
           body_path: CHANGELOG-latest.md
-          files: |
-            subway-alarm-v${{ steps.ver.outputs.version }}.apk
-            jigaknono-release-test-v${{ steps.ver.outputs.version }}.apk
+          files: subway-alarm-v${{ steps.ver.outputs.version }}.apk
