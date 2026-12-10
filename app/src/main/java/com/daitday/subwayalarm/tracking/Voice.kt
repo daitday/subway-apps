@@ -30,7 +30,7 @@ object Voice : TextToSpeech.OnInitListener {
     private val main = Handler(Looper.getMainLooper())
     private var focus: AudioFocusRequest? = null
 
-    private class Job(val text: String, val fallback: () -> Unit, val onDone: () -> Unit)
+    private class Job(val text: String, val fallback: () -> Unit, val onDone: () -> Unit, val alarm: Boolean = false)
 
     private val attrs = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
@@ -43,16 +43,23 @@ object Voice : TextToSpeech.OnInitListener {
     /** 미리 엔진을 깨워 둠 (추적 시작 때) */
     fun warmUp(context: Context) { ensure(context) }
 
-    fun speak(context: Context, text: String, fallback: () -> Unit = {}, onDone: () -> Unit = {}) {
+    /** [alarm] = 알람 소리 크기로 (무음·방해 금지 모드에서도 들리게: 기상 다시 알림용) */
+    fun speak(context: Context, text: String, fallback: () -> Unit = {}, onDone: () -> Unit = {}, alarm: Boolean = false) {
         main.post {
             ensure(context)
+            val job = Job(text, fallback, onDone, alarm)
             when (ready) {
-                true -> say(Job(text, fallback, onDone))
+                true -> say(job)
                 false -> { fallback(); onDone() }
-                null -> pending += Job(text, fallback, onDone)
+                null -> pending += job
             }
         }
     }
+
+    private val alarmAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
 
     /** 말하던 것 멈추고 기다리던 '다 말한 뒤' 동작도 취소 (알람을 끌 때) */
     fun stop() {
@@ -98,6 +105,7 @@ object Voice : TextToSpeech.OnInitListener {
         val t = tts ?: run { job.fallback(); job.onDone(); return }
         val id = "v" + seq.incrementAndGet()
         done[id] = job.onDone
+        t.setAudioAttributes(if (job.alarm) alarmAttrs else attrs)
         requestFocus()
         val params = Bundle().apply { putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1f) }
         if (t.speak(job.text, TextToSpeech.QUEUE_ADD, params, id) != TextToSpeech.SUCCESS) {

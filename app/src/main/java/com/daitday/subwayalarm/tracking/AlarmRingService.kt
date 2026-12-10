@@ -24,6 +24,7 @@ import com.daitday.subwayalarm.ui.AlarmRingActivity
  */
 class AlarmRingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -36,10 +37,12 @@ class AlarmRingService : Service() {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "알람"
         val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
         val sound = intent.getStringExtra(EXTRA_SOUND)
+        val snoozeCount = intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0)
+        val speech = intent.getStringExtra(EXTRA_SPEECH)
 
         val full = PendingIntent.getActivity(
             this, 9100,
-            AlarmRingActivity.intent(this, alarmId, stage, leaveAt, title, text),
+            AlarmRingActivity.intent(this, alarmId, stage, leaveAt, title, text, snoozeCount),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stop = PendingIntent.getBroadcast(
@@ -62,7 +65,8 @@ class AlarmRingService : Service() {
             val snooze = PendingIntent.getBroadcast(
                 this, 9102,
                 Intent(this, DepartureAlarmReceiver::class.java).setAction(DepartureAlarm.ACTION_SNOOZE)
-                    .putExtra(DepartureAlarm.EXTRA_ALARM_ID, alarmId).putExtra("leaveAt", leaveAt),
+                    .putExtra(DepartureAlarm.EXTRA_ALARM_ID, alarmId).putExtra("leaveAt", leaveAt)
+                    .putExtra(DepartureAlarm.EXTRA_SNOOZE, snoozeCount),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             b.addAction(0, "일어났어요", stop).addAction(0, "5분 뒤", snooze)
@@ -79,8 +83,23 @@ class AlarmRingService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subwayalarm:ring")
             .apply { acquire(6 * 60_000L) }
 
-        if (stage == DepartureAlarm.STAGE_WAKE && sound != null) AlarmPlayer.wake(this, sound)
-        else AlarmPlayer.arrival(this, sound = true, maxMs = 60_000L)
+        if (stage == DepartureAlarm.STAGE_WAKE && sound != null) {
+            if (speech != null) {
+                // 다시 알림: '지금 안 일어나면 식사는 못 하고…'를 먼저 말하고 알람음
+                val gen = AlarmPlayer.generation
+                AlarmPlayer.short(this, false)
+                Voice.speak(this, speech, alarm = true, onDone = { if (AlarmPlayer.generation == gen) AlarmPlayer.wake(this, sound) })
+            } else AlarmPlayer.wake(this, sound)
+            // 아무도 안 끄면(음악이 끝나도) 3분 뒤 자동으로 5분 뒤 다시 — 나서야 할 시각 전까지만
+            handler.removeCallbacksAndMessages(null)
+            if (alarmId != DepartureAlarm.TEST_ALARM_ID) handler.postDelayed({
+                if (TrackingState.state.value.alarmRinging &&
+                    System.currentTimeMillis() + DepartureAlarm.SNOOZE_MIN * 60_000L < leaveAt
+                ) {
+                    DepartureAlarm.snooze(this, alarmId, leaveAt, snoozeCount)
+                }
+            }, RING_WINDOW_MS)
+        } else AlarmPlayer.arrival(this, sound = true, maxMs = 60_000L)
         return START_NOT_STICKY
     }
 
@@ -90,6 +109,7 @@ class AlarmRingService : Service() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
         AlarmPlayer.silence(this)
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
@@ -106,6 +126,9 @@ class AlarmRingService : Service() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
         const val EXTRA_SOUND = "sound"
+        const val EXTRA_SPEECH = "speech"
+        /** 아무도 안 끄면 이만큼 울린 뒤 자동으로 5분 뒤 다시 (mp3가 길어도) */
+        private const val RING_WINDOW_MS = 3 * 60_000L
 
         fun createChannel(context: Context) {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -118,10 +141,15 @@ class AlarmRingService : Service() {
             )
         }
 
-        fun start(context: Context, alarmId: Long, stage: Int, leaveAt: Long, title: String, text: String, sound: String?) {
+        fun start(
+            context: Context, alarmId: Long, stage: Int, leaveAt: Long, title: String, text: String, sound: String?,
+            snoozeCount: Int = 0, speech: String? = null,
+        ) {
             val i = Intent(context, AlarmRingService::class.java)
                 .putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, stage).putExtra(EXTRA_LEAVE_AT, leaveAt)
                 .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_TEXT, text)
+                .putExtra(DepartureAlarm.EXTRA_SNOOZE, snoozeCount)
+            if (speech != null) i.putExtra(EXTRA_SPEECH, speech)
             if (sound != null) i.putExtra(EXTRA_SOUND, sound)
             try {
                 ContextCompat.startForegroundService(context, i)

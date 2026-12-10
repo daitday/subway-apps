@@ -36,6 +36,9 @@ object DepartureAlarm {
     const val STAGE_STEP_BASE = 20
     private const val MAX_STEPS = 10
     const val ACTION_SNOOZE = "com.daitday.subwayalarm.SNOOZE"
+    /** 몇 번째 다시 알림인지 */
+    const val EXTRA_SNOOZE = "snooze"
+    const val SNOOZE_MIN = 5
     private const val EXTRA_STAGE = "stage"
     private const val EXTRA_LEAVE_AT = "leaveAt"
     const val EXTRA_ALARM_ID = "alarmId"
@@ -177,13 +180,16 @@ object DepartureAlarm {
     }
 
     /** 기상 알람 5분 뒤 다시 */
-    fun snooze(context: Context, alarmId: Long, leaveAt: Long) {
+    /** 다시 알림(스누즈): [minutes]분 뒤 다시 울림. [count] = 지금까지 다시 알린 횟수 */
+    fun snooze(context: Context, alarmId: Long, leaveAt: Long, count: Int = 0, minutes: Int = SNOOZE_MIN) {
         AlarmPlayer.stop(context)
+        AlarmRingService.stop(context)
         NotificationManagerCompat.from(context).cancel(code(alarmId, STAGE_WAKE))
         val c = code(alarmId, STAGE_WAKE)
         set(
-            context, c, System.currentTimeMillis() + 5 * 60_000L,
-            intentFor(context).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, STAGE_WAKE).putExtra(EXTRA_LEAVE_AT, leaveAt),
+            context, c, System.currentTimeMillis() + minutes * 60_000L,
+            intentFor(context).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, STAGE_WAKE).putExtra(EXTRA_LEAVE_AT, leaveAt)
+                .putExtra(EXTRA_SNOOZE, count + 1),
         )
         val prefs = Prefs(context)
         prefs.scheduledCodes = prefs.scheduledCodes + c
@@ -213,7 +219,7 @@ object DepartureAlarm {
         a.prep ?: a.favoriteId?.let { id -> prefs.favorites().firstOrNull { it.id == id } }?.let { prefs.routePrepOf(it) } ?: prefs.currentPlanPrep()
     )
 
-    internal fun onFire(context: Context, alarmId: Long, stage: Int, leaveAt: Long) {
+    internal fun onFire(context: Context, alarmId: Long, stage: Int, leaveAt: Long, snoozeCount: Int = 0) {
         val prefs = Prefs(context)
         if (alarmId == TEST_ALARM_ID) return
         val a = prefs.alarms.firstOrNull { it.id == alarmId }?.let { AlarmItem.withLearning(context, it) } ?: return
@@ -239,7 +245,11 @@ object DepartureAlarm {
             com.daitday.subwayalarm.data.Predictor.predict(context, f, leaveZ.toLocalDate(), weatherKindFor(prefs, f, leaveZ.toLocalDate()))
         }?.takeIf { it.minutes > 0 }
         val aiNote = ai?.let { "🤖 오늘은 ${it.minutes}분 일찍 (${it.reasons.drop(1).ifEmpty { it.reasons }.joinToString(" · ")}) · " } ?: ""
+        // 다시 알림이면: 지금 일어나도 계획이 다 들어가는지, 무엇을 줄이거나 못 하는지
+        val over = if (stage == STAGE_WAKE && snoozeCount > 0) Oversleep.forAlarm(context, alarmId, leaveAt, 0) else null
         val (title, text) = when {
+            over != null -> "⏰ 지금 일어나야 해요 (${snoozeCount * SNOOZE_MIN}분 늦음)" to
+                "${over.text} · 🚪 $clock 까지 나서야 🎯 $goal 도착"
             stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
                 append(aiNote)
                 weather?.let { append("${it.note} → ${it.extraMin}분 일찍 깨웠어요 · ") }
@@ -280,7 +290,8 @@ object DepartureAlarm {
         if (stage == STAGE_WAKE) {
             val snooze = PendingIntent.getBroadcast(
                 context, nid + 2_000_000,
-                intentFor(context).setAction(ACTION_SNOOZE).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_LEAVE_AT, leaveAt),
+                intentFor(context).setAction(ACTION_SNOOZE).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_LEAVE_AT, leaveAt)
+                    .putExtra(EXTRA_SNOOZE, snoozeCount),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             b.addAction(0, "일어났어요", stop).addAction(0, "5분 뒤", snooze).setDeleteIntent(stop)
@@ -294,7 +305,10 @@ object DepartureAlarm {
             // 기상·출발: 울림 전용 서비스(전체 화면 알람, 끝까지 울림)
             STAGE_WAKE -> {
                 NotificationManagerCompat.from(context).cancel(nid)
-                AlarmRingService.start(context, alarmId, stage, leaveAt, title, text, a.sound)
+                AlarmRingService.start(
+                    context, alarmId, stage, leaveAt, title, text, a.sound, snoozeCount,
+                    speech = over?.speech?.takeIf { prefs.voiceGuide },
+                )
             }
             STAGE_LEAVE -> {
                 NotificationManagerCompat.from(context).cancel(nid)
@@ -310,7 +324,10 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra(DepartureAlarm.EXTRA_ALARM_ID, -1)
         if (intent.action == DepartureAlarm.ACTION_SNOOZE) {
-            DepartureAlarm.snooze(context, id, intent.getLongExtra("leaveAt", 0))
+            DepartureAlarm.snooze(
+                context, id, intent.getLongExtra("leaveAt", 0),
+                intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0), intent.getIntExtra("minutes", DepartureAlarm.SNOOZE_MIN),
+            )
             return
         }
         if (intent.getBooleanExtra(DepartureAlarm.EXTRA_TEST, false)) {
@@ -341,6 +358,6 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
             }.start()
             return
         }
-        DepartureAlarm.onFire(context, id, stage, intent.getLongExtra("leaveAt", 0))
+        DepartureAlarm.onFire(context, id, stage, intent.getLongExtra("leaveAt", 0), intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0))
     }
 }

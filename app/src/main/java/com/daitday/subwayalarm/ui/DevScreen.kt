@@ -155,6 +155,15 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                         }
                         DevButton("예약 취소", Modifier.weight(1f)) { DepartureAlarm.cancelTest(context); note("테스트 예약 취소") }
                     }
+                    // 늦잠 다시 알림: 내 첫 기상 알람으로, 10분 늦잠 잤다고 치고 2번째 다시 알림을 바로 울림
+                    val wakeAlarm = vm.alarms.firstOrNull { it.wakeOn && it.favoriteId != null }
+                    DevButton(if (wakeAlarm != null) "😴 늦잠 다시 알림 시험 ('${wakeAlarm.name.ifBlank { "알람" }}', 10분 늦잠)" else "기상 알람이 있어야 늦잠 시험 가능", Modifier.fillMaxWidth(), enabled = wakeAlarm != null) {
+                        val a = wakeAlarm ?: return@DevButton
+                        val prepTotal = DepartureAlarm.prepFor(com.daitday.subwayalarm.data.Prefs(context), a).sumOf { it.minutes }
+                        val leaveAt = System.currentTimeMillis() + (prepTotal - 10).coerceAtLeast(1) * 60_000L
+                        DepartureAlarm.onFire(context, a.id, DepartureAlarm.STAGE_WAKE, leaveAt, 2)
+                        note("늦잠 다시 알림: 준비 ${prepTotal}분 중 ${prepTotal - 10}분만 남은 상황")
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DevButton("준비 단계 알림", Modifier.weight(1f)) {
                             AlarmPlayer.short(context, vm.soundEnabled); note("짧은 알림(준비 단계·5분 전) 소리·진동")

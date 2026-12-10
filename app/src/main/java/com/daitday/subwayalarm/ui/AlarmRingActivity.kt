@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -60,6 +62,7 @@ class AlarmRingActivity : ComponentActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "알람"
         val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
         val isWake = stage == DepartureAlarm.STAGE_WAKE
+        val snoozeCount = intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0)
 
         setContent {
             SubwayTheme {
@@ -92,7 +95,30 @@ class AlarmRingActivity : ComponentActivity() {
                                 AlarmPlayer.stop(this@AlarmRingActivity); finish()
                             }
                             Spacer(Modifier.height(14.dp))
-                            OutlinedAction("😴 5분 뒤 다시") { DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt); finish() }
+                            // 더 자면 무엇을 못 하는지 미리 보여주고, 5분 단위로 다시 알림
+                            val canSnooze = alarmId == DepartureAlarm.TEST_ALARM_ID ||
+                                System.currentTimeMillis() + DepartureAlarm.SNOOZE_MIN * 60_000L < leaveAt
+                            if (canSnooze) {
+                                val after5 = remember(now.minute) { com.daitday.subwayalarm.tracking.Oversleep.forAlarm(this@AlarmRingActivity, alarmId, leaveAt, 5) }
+                                val after10 = remember(now.minute) { com.daitday.subwayalarm.tracking.Oversleep.forAlarm(this@AlarmRingActivity, alarmId, leaveAt, 10) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.weight(1f)) {
+                                        OutlinedAction("😴 5분 뒤") { DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt, snoozeCount, 5); finish() }
+                                    }
+                                    Box(Modifier.weight(1f)) {
+                                        OutlinedAction("😴 10분 뒤") { DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt, snoozeCount, 10); finish() }
+                                    }
+                                }
+                                after5?.let {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("5분 더 자면: ${if (it.ok) "아직 괜찮아요" else it.text}", fontSize = 14.sp, color = if (it.ok) AppColors.TextSecondary else Color(0xFFFFB74D), textAlign = TextAlign.Center)
+                                }
+                                after10?.let {
+                                    Text("10분 더 자면: ${if (it.ok) "아직 괜찮아요" else it.text}", fontSize = 14.sp, color = if (it.ok) AppColors.TextSecondary else Color(0xFFFF8A80), textAlign = TextAlign.Center)
+                                }
+                            } else {
+                                Text("더 자면 늦어요. 지금 일어나세요!", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
+                            }
                         } else {
                             BigAction("🚶 지금 나서요 (추적 시작)", AppColors.Accent) {
                                 AlarmPlayer.stop(this@AlarmRingActivity)
@@ -136,10 +162,11 @@ class AlarmRingActivity : ComponentActivity() {
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_TEXT = "text"
 
-        fun intent(context: Context, alarmId: Long, stage: Int, leaveAt: Long, title: String, text: String): Intent =
+        fun intent(context: Context, alarmId: Long, stage: Int, leaveAt: Long, title: String, text: String, snoozeCount: Int = 0): Intent =
             Intent(context, AlarmRingActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
                 .putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, stage).putExtra(EXTRA_LEAVE_AT, leaveAt)
                 .putExtra(EXTRA_TITLE, title).putExtra(EXTRA_TEXT, text)
+                .putExtra(DepartureAlarm.EXTRA_SNOOZE, snoozeCount)
     }
 }
