@@ -35,6 +35,10 @@ data class Favorite(
     val place: String? = null,
     /** 이 경로의 아침 준비 항목 (씻기·식사…). null = 아직 안 정함 → 오전 약속이면 기본 준비, 오후·저녁이면 없음 */
     val prep: List<RoutineItem>? = null,
+    /** 나설 수 있는 시각(하루 중 분): 퇴근·수업이 끝나는 시각. null = 제한 없음 */
+    val readyMinute: Int? = null,
+    /** 나설 수 있는 시각보다 보통 늦어지는 분 (예: 18:30 퇴근인데 보통 18:40에 나섬 → 10) */
+    val readyDelay: Int? = null,
 ) {
     fun effectivePlan(): Plan = plan ?: Plan.fromLegacy(from, to, busBefore, bus)
 
