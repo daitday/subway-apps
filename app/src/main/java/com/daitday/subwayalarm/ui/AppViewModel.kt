@@ -667,6 +667,71 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.alarms = list
         DepartureAlarm.schedule(getApplication<Application>())
         alarms = prefs.alarms   // 한 번만 알람이 울려 꺼졌을 수 있으니 다시 읽음
+        // 🛰 자동 추적도 경로·소요 시간이 바뀌었을 수 있으니 다시 계산
+        val autos = prefs.autoTrack.filter { a -> favorites.any { it.id == a.favoriteId } }.map { withComputed(it) }
+        prefs.autoTrack = autos
+        autoTrack = autos
+        com.daitday.subwayalarm.tracking.AutoTrack.schedule(getApplication<Application>())
+    }
+
+    // ---------- 🛰 자동 추적 ----------
+
+    var autoTrack by mutableStateOf(prefs.autoTrack)
+        private set
+
+    fun autoTrackFor(favId: Long): com.daitday.subwayalarm.data.AlarmItem? = autoTrack.firstOrNull { it.favoriteId == favId }
+
+    /**
+     * 고른 경로들을 자동 추적으로 켜요 (고른 것만 남기고 나머지는 끔).
+     * 약속 시각이 없거나, 계획 시간(시작 ~ 약속)이 겹치는 경로가 있으면 켜지 않고 이유를 돌려줘요.
+     */
+    fun armAutoTrack(ids: Set<Long>, days: Int): String? {
+        val favs = ids.mapNotNull { id -> favorites.firstOrNull { it.id == id } }
+        favs.filter { it.targetMinute == null }.takeIf { it.isNotEmpty() }?.let { missing ->
+            return "약속 시각이 없는 경로가 있어요: ${missing.joinToString { "'${it.title}'" }}. 불러와서 시간 계획에서 약속(도착) 시각을 정하고 저장해 주세요."
+        }
+        val items = favs.map { f ->
+            withComputed(
+                com.daitday.subwayalarm.data.AlarmItem(
+                    id = f.id, name = f.title, favoriteId = f.id, days = days,
+                    wakeOn = false, departOn = false, targetMinute = f.targetMinute!!,
+                )
+            )
+        }
+        // 겹침 확인: [시작(집 나설 시각 5분 전), 약속 시각]
+        fun range(a: com.daitday.subwayalarm.data.AlarmItem): IntRange {
+            val st = com.daitday.subwayalarm.tracking.AutoTrack.startMinute(a)
+            val end = a.targetMinute.let { if (it < st) it + 24 * 60 else it }
+            return st..end
+        }
+        for (i in items.indices) for (j in i + 1 until items.size) {
+            val a = items[i]; val b = items[j]
+            val ra = range(a); val rb = range(b)
+            if (ra.first <= rb.last && rb.first <= ra.last) {
+                fun t(m: Int) = com.daitday.subwayalarm.data.AlarmItem.hhmm(Math.floorMod(m, 24 * 60))
+                return "'${a.name}'(${t(ra.first)}~${t(ra.last)})과 '${b.name}'(${t(rb.first)}~${t(rb.last)})의 계획 시간이 겹쳐요. 한 번에 하나만 추적할 수 있어서 둘 중 하나만 골라 주세요."
+            }
+        }
+        prefs.autoTrack = items
+        autoTrack = items
+        com.daitday.subwayalarm.tracking.AutoTrack.schedule(getApplication<Application>())
+        message = if (items.isEmpty()) "🛰 자동 추적을 모두 껐어요"
+        else "🛰 자동 추적을 켰어요: " + items.joinToString { "'${it.name}' ${com.daitday.subwayalarm.data.AlarmItem.hhmm(com.daitday.subwayalarm.tracking.AutoTrack.startMinute(it))}" }
+        return null
+    }
+
+    fun disarmAutoTrack() { armAutoTrack(emptySet(), com.daitday.subwayalarm.data.Favorite.WEEKDAYS) }
+
+    /** 자동 추적이 앱 밖에서 '내 경로'를 바꿨으면 다시 읽음 (화면이 다시 보일 때) */
+    private var seenPlanRev = prefs.planRev
+    fun syncFromPrefs() {
+        if (prefs.planRev == seenPlanRev) return
+        seenPlanRev = prefs.planRev
+        if (draft != null) return
+        prefs.plan?.let { plan = it }
+        planByArrival = prefs.planByArrival
+        planMinute = prefs.planMinuteOfDay
+        bufferMinutes = prefs.bufferMinutes
     }
 
     fun refreshAlarms() { alarms = prefs.alarms }

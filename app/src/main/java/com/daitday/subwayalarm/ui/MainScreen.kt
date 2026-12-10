@@ -98,6 +98,8 @@ fun MainScreen(
     val currentIndex = if (trackingThisRoute && (tracking.active || tracking.arrived)) tracking.currentIndex else null
     var showAdmin by remember { mutableStateOf(false) }
     var applyAsk by remember { mutableStateOf(false) }
+    // 🛰 자동 추적이 앱 밖에서 내 경로를 바꿨으면 화면에 반영
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.syncFromPrefs() }
     if (applyAsk && vm.draft != null) {
         val saved = vm.favoriteForCurrent()
         ApplySaveDialog(

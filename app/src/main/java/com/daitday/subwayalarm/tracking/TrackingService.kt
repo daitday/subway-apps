@@ -200,7 +200,9 @@ class TrackingService : Service() {
         motion?.stop()
         motion = MotionSensors(this, motionListener).also { it.start() }
         // 아침 준비 학습: 집을 나선 시각 기록 (일어난 지 3시간 안일 때만 짝지어짐)
-        prefs.recordLeave()
+        autoStarted = intent.getBooleanExtra(EXTRA_AUTO, false)
+        autoStartedAt = System.currentTimeMillis()
+        if (!autoStarted) prefs.recordLeave()
         Voice.warmUp(this)
         setupSchedule(b, overrides, waits)
         firedAlerts.clear()
@@ -216,6 +218,10 @@ class TrackingService : Service() {
                 delay(TICK_MS)
                 val t = tracker ?: break
                 if (t.onTick(SystemClock.elapsedRealtime())) onProgress() else updateSchedule()
+                if (autoStarted && autoShouldStop(t)) {
+                    Notifications.schedule(this@TrackingService, "🛰 자동 추적을 껐어요", "오늘은 이 경로로 이동하지 않는 것 같아요. 필요하면 앱에서 다시 시작하세요.")
+                    stopTracking(); break
+                }
             }
         }
         onProgress()
@@ -244,6 +250,16 @@ class TrackingService : Service() {
         } catch (_: SecurityException) {
             stopTracking()
         }
+    }
+
+    private var autoStarted = false
+    private var autoStartedAt = 0L
+
+    /** 자동 추적: 한참 지나도 출발하지 않았거나, 계획 도착보다 한참 지나면 끔 (배터리 보호) */
+    private fun autoShouldStop(t: StationTracker): Boolean {
+        val now = System.currentTimeMillis()
+        if (t.awaitingFirstFix && now - autoStartedAt > AUTO_NO_MOVE_MS) return true
+        return plannedArrivalWall > 0 && now > plannedArrivalWall + AUTO_OVERTIME_MS
     }
 
     private var boardKey = ""
@@ -547,6 +563,11 @@ class TrackingService : Service() {
         const val ACTION_STOP = "com.daitday.subwayalarm.STOP"
         const val ACTION_BOARDED = "com.daitday.subwayalarm.BOARDED"
         const val ACTION_SIMULATE = "com.daitday.subwayalarm.SIMULATE"
+        private const val EXTRA_AUTO = "auto"
+        /** 자동 추적인데 이만큼 지나도 출발(첫 위치 확인)이 없으면 끔 */
+        private const val AUTO_NO_MOVE_MS = 40 * 60_000L
+        /** 자동 추적이 계획 도착보다 이만큼 지나도 안 끝나면 끔 */
+        private const val AUTO_OVERTIME_MS = 60 * 60_000L
         private const val EXTRA_SIM_NAMES = "simNames"
         private const val EXTRA_SIM_DELAY = "simDelay"
         private const val EXTRA_SIM_UNIT = "simUnit"
@@ -561,10 +582,12 @@ class TrackingService : Service() {
         private const val LOCATION_MIN_INTERVAL_MS = 2_000L
         private const val TICK_MS = 10_000L
 
-        fun start(context: Context, plan: Plan) {
+        /** [auto] = 🛰 자동 추적으로 시작 (출발 기록 안 남김, 움직임이 없으면 알아서 끔) */
+        fun start(context: Context, plan: Plan, auto: Boolean = false) {
             val intent = Intent(context, TrackingService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PLAN, plan.toJson().toString())
+                .putExtra(EXTRA_AUTO, auto)
             ContextCompat.startForegroundService(context, intent)
         }
 

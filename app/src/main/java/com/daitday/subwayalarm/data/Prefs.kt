@@ -184,6 +184,21 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("wakeAlarm", v).apply()
 
     /** 알람 목록. 처음이면 예전 단일 알람 설정에서 하나 만들어 옮김 */
+    /** 🛰 자동 추적으로 고른 경로들 (알람과 같은 형식: 경로·약속·계산된 소요 시간) */
+    var autoTrack: List<AlarmItem>
+        get() = AlarmItem.listFromJson(sp.getString("autoTrack", null)) ?: emptyList()
+        set(v) = sp.edit().putString("autoTrack", AlarmItem.listToJson(v)).apply()
+
+    /** 자동 추적 예약에 쓴 경로 id들 (취소용) */
+    var autoTrackCodes: List<Long>
+        get() = sp.getString("autoTrackCodes", "")!!.split(",").mapNotNull { it.toLongOrNull() }
+        set(v) = sp.edit().putString("autoTrackCodes", v.joinToString(",")).apply()
+
+    /** 앱 밖(자동 추적)에서 '내 경로'를 바꾼 횟수: 앱이 다시 열리면 이 값을 보고 내 경로를 다시 읽음 */
+    var planRev: Int
+        get() = sp.getInt("planRev", 0)
+        set(v) = sp.edit().putInt("planRev", v).apply()
+
     var alarms: List<AlarmItem>
         get() = AlarmItem.listFromJson(sp.getString("alarms", null)) ?: migrateAlarm()
         set(v) = sp.edit().putString("alarms", AlarmItem.listToJson(v)).apply()

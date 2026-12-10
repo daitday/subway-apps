@@ -63,12 +63,43 @@ fun SavedScreen(
     var tab by rememberSaveable { mutableIntStateOf(if (vm.starredFavorites.isNotEmpty()) 0 else 1) }
     var confirmDelete by remember { mutableStateOf<Favorite?>(null) }
     var confirmClearRecent by remember { mutableStateOf(false) }
+    // 🛰 자동 추적 고르기
+    var selecting by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<Long>()) }
+    var days by remember { mutableIntStateOf(vm.autoTrack.firstOrNull()?.days ?: Favorite.WEEKDAYS) }
+    var autoError by remember { mutableStateOf<String?>(null) }
+    var askBgLocation by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val bgLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("저장 목록", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("저장 목록", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = {
+                selecting = !selecting
+                selected = vm.autoTrack.mapNotNull { it.favoriteId }.toSet()
+                autoError = null
+                if (selecting && tab == 2) tab = 1
+            }) { Text(if (selecting) "닫기" else "🛰 자동 추적", color = AppColors.Accent, fontWeight = FontWeight.Bold) }
         }
+        if (selecting) AutoTrackPanel(
+            count = selected.size,
+            days = days,
+            error = autoError,
+            hasArmed = vm.autoTrack.isNotEmpty(),
+            onDays = { days = it },
+            onArm = {
+                autoError = vm.armAutoTrack(selected, days)
+                if (autoError == null) {
+                    selecting = false
+                    if (selected.isNotEmpty() && !com.daitday.subwayalarm.tracking.AutoTrack.hasBackgroundLocation(context)) askBgLocation = true
+                }
+            },
+            onOffAll = { vm.disarmAutoTrack(); selected = emptySet(); selecting = false },
+        )
         TabRow(selectedTabIndex = tab, containerColor = AppColors.Background, contentColor = AppColors.TextPrimary) {
             Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("⭐ 즐겨찾기 ${vm.starredFavorites.size}") })
             Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("📁 저장 ${vm.favorites.size}") })
@@ -88,6 +119,10 @@ fun SavedScreen(
                     items(list, key = { it.id }) { fav ->
                         SavedRow(
                             fav = fav,
+                            auto = vm.autoTrackFor(fav.id),
+                            selecting = selecting,
+                            selected = fav.id in selected,
+                            onSelect = { selected = if (fav.id in selected) selected - fav.id else selected + fav.id; autoError = null },
                             hasAlarm = vm.alarms.any { it.enabled && it.favoriteId == fav.id },
                             enabled = !vm.tracking.value.active,
                             onLoad = { vm.applyFavorite(fav); onBack() },
@@ -137,6 +172,26 @@ fun SavedScreen(
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("취소") } },
         )
     }
+    if (askBgLocation) {
+        AlertDialog(
+            onDismissRequest = { askBgLocation = false },
+            title = { Text("🛰 화면이 꺼져 있어도 자동으로 시작할까요?") },
+            text = {
+                Text(
+                    "위치 권한을 '항상 허용'으로 바꾸면 계획 시각에 앱을 열지 않아도 추적이 스스로 시작돼요.\n" +
+                        "지금처럼 '앱 사용 중에만 허용'이면 시각이 됐을 때 알림이 오고, 알림을 한 번 누르면 시작돼요.\n" +
+                        "위치는 휴대폰 안에서만 쓰고 어디에도 보내지 않아요.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askBgLocation = false
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                }) { Text("항상 허용하러 가기") }
+            },
+            dismissButton = { TextButton(onClick = { askBgLocation = false }) { Text("알림으로 시작할게요") } },
+        )
+    }
     if (confirmClearRecent) {
         AlertDialog(
             onDismissRequest = { confirmClearRecent = false },
@@ -155,6 +210,10 @@ private fun EmptyText(text: String) {
 @Composable
 private fun SavedRow(
     fav: Favorite,
+    auto: com.daitday.subwayalarm.data.AlarmItem?,
+    selecting: Boolean,
+    selected: Boolean,
+    onSelect: () -> Unit,
     hasAlarm: Boolean,
     enabled: Boolean,
     onLoad: () -> Unit,
@@ -169,11 +228,12 @@ private fun SavedRow(
         Modifier
             .fillMaxWidth()
             .background(AppColors.Card, RoundedCornerShape(20.dp))
-            .clickable(enabled = enabled, onClick = onLoad)
+            .clickable(enabled = enabled || selecting, onClick = if (selecting) onSelect else onLoad)
             .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onToggleStar, modifier = Modifier.size(32.dp)) {
+            if (selecting) androidx.compose.material3.Checkbox(checked = selected, onCheckedChange = { onSelect() }, modifier = Modifier.size(32.dp))
+            else IconButton(onClick = onToggleStar, modifier = Modifier.size(32.dp)) {
                 Icon(
                     if (fav.starred) Icons.Default.Star else Icons.Default.StarBorder,
                     if (fav.starred) "즐겨찾기 해제" else "즐겨찾기",
@@ -200,6 +260,11 @@ private fun SavedRow(
                     "저장 " + Instant.ofEpochMilli(fav.savedAt).atZone(ZoneId.systemDefault()).toLocalDate().let { "${it.monthValue}/${it.dayOfMonth}" },
                 ).joinToString(" · ")
                 Text(meta, fontSize = 12.sp, color = AppColors.TextSecondary)
+                if (auto != null) Text(
+                    "🛰 자동 추적 · ${auto.repeatText()} ${com.daitday.subwayalarm.data.AlarmItem.hhmm(com.daitday.subwayalarm.tracking.AutoTrack.startMinute(auto))} 시작",
+                    fontSize = 12.sp, color = AppColors.Accent, fontWeight = FontWeight.Bold,
+                )
+                else if (selecting && fav.targetMinute == null) Text("약속 시각이 없어 자동 추적을 못 해요", fontSize = 12.sp, color = Color(0xFFFFB74D))
             }
             FilledIconButton(
                 onClick = onStart, enabled = enabled,
@@ -220,6 +285,46 @@ private fun SavedRow(
                 Spacer(Modifier.width(4.dp))
                 Text("삭제", fontSize = 13.sp, color = Color(0xFFFF8A80))
             }
+        }
+    }
+}
+
+
+/** 🛰 자동 추적 고르기 패널: 요일 + 켜기/모두 끄기 */
+@Composable
+private fun AutoTrackPanel(
+    count: Int,
+    days: Int,
+    error: String?,
+    hasArmed: Boolean,
+    onDays: (Int) -> Unit,
+    onArm: () -> Unit,
+    onOffAll: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 8.dp).background(AppColors.Card, RoundedCornerShape(18.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("🛰 자동 추적할 경로를 고르세요", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "고른 경로마다 계획 시각(집 나설 시각 ${com.daitday.subwayalarm.tracking.AutoTrack.LEAD_MIN}분 전)에 추적이 스스로 시작돼요. " +
+                "한 번에 하나만 추적하고, 계획 시간이 겹치는 경로는 함께 켤 수 없어요.",
+            fontSize = 12.sp, color = AppColors.TextSecondary,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("평일" to Favorite.WEEKDAYS, "매일" to 0b1111111, "주말" to 0b1100000).forEach { (label, v) ->
+                androidx.compose.material3.FilterChip(selected = days == v, onClick = { onDays(v) }, label = { Text(label) })
+            }
+        }
+        error?.let { Text("⚠ $it", fontSize = 13.sp, color = Color(0xFFFFB74D)) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hasArmed) androidx.compose.material3.OutlinedButton(onClick = onOffAll, modifier = Modifier.weight(1f)) {
+                Text("모두 끄기", color = Color(0xFFFF8A80))
+            }
+            androidx.compose.material3.Button(
+                onClick = onArm, enabled = count > 0, modifier = Modifier.weight(1.4f),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
+            ) { Text(if (count > 0) "🛰 ${count}개 자동 추적 켜기" else "경로를 고르세요", fontWeight = FontWeight.Bold) }
         }
     }
 }

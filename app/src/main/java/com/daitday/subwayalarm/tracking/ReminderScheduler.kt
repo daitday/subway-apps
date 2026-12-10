@@ -126,5 +126,6 @@ class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         ReminderScheduler.rescheduleAll(context)
         DepartureAlarm.schedule(context)
+        AutoTrack.schedule(context)
     }
 }

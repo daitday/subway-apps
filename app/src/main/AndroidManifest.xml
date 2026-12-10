@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- 🛰 자동 추적: 화면이 꺼져 있어도 계획 시각에 스스로 추적을 시작하려면 '항상 허용' (선택) -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -76,6 +78,9 @@
             android:turnScreenOn="true"
             android:taskAffinity="com.daitday.subwayalarm.ring" />
 
+        <receiver
+            android:name=".tracking.AutoTrackReceiver"
+            android:exported="false" />
         <receiver
             android:name=".tracking.RescheduleReceiver"
             android:exported="false">
