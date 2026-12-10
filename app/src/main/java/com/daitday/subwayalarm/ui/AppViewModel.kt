@@ -1063,9 +1063,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun untilText(a: com.daitday.subwayalarm.data.AlarmItem): String? {
         val first = DepartureAlarm.nextFirstRing(a) ?: return null
         val mins = java.time.Duration.between(java.time.LocalDateTime.now(), first).toMinutes().coerceAtLeast(0)
-        val h = mins / 60; val m = mins % 60
-        val span = if (h > 0) "${h}시간 ${m}분" else "${m}분"
-        return if (a.wakeOn) "⏰ $span 후에 깨워드릴게요" else "🚪 $span 후에 출발 알림을 드릴게요"
+        val d = mins / 1440; val h = (mins % 1440) / 60; val m = mins % 60
+        val span = when {
+            d > 0 -> "${d}일 ${h}시간"
+            h > 0 -> "${h}시간 ${m}분"
+            else -> "${m}분"
+        }
+        // 언제인지 바로 보이게: '월요일(12/14) 오전 7:08'
+        val today = java.time.LocalDate.now()
+        val day = when (first.toLocalDate()) {
+            today -> "오늘"
+            today.plusDays(1) -> "내일"
+            else -> "${"월화수목금토일"[first.dayOfWeek.value - 1]}요일(${first.monthValue}/${first.dayOfMonth})"
+        }
+        val clock = "${if (first.hour < 12) "오전" else "오후"} ${(first.hour + 11) % 12 + 1}:%02d".format(first.minute)
+        return if (a.wakeOn) "⏰ $day $clock 에 깨워드릴게요 · $span 후" else "🚪 $day $clock 에 출발 알림 · $span 후"
     }
 
     /** 가장 가까운 알람 (메인 카드용) */
