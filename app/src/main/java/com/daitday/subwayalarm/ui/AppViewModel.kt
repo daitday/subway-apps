@@ -1282,7 +1282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TrackingService.start(
             getApplication<Application>(), plan,
             favId = favoriteForCurrent()?.id,
-            applied = routePrediction(java.time.LocalDate.now())?.minutes ?: 0,
+            applied = if (aiPredict) routePrediction(java.time.LocalDate.now())?.minutes ?: 0 else 0,
         )
         // 이 경로를 실제로 나선 시각 기록 → '보통 몇 시에 나서는지' 학습 (퇴근 시각 보정)
         favoriteForCurrent()?.let { f ->

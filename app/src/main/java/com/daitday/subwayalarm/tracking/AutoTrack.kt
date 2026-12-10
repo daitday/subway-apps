@@ -98,7 +98,8 @@ object AutoTrack {
         val started = hasBackgroundLocation(context) && runCatching {
             TrackingService.start(
                 context, plan, auto = true, favId = fav.id,
-                applied = com.daitday.subwayalarm.data.Predictor.predict(context, fav.id, java.time.LocalDate.now(), DepartureAlarm.weatherKindFor(prefs, fav.id, java.time.LocalDate.now()))?.minutes ?: 0,
+                applied = if (!com.daitday.subwayalarm.data.Predictor.enabled(context)) 0
+                else com.daitday.subwayalarm.data.Predictor.predict(context, fav.id, java.time.LocalDate.now(), DepartureAlarm.weatherKindFor(prefs, fav.id, java.time.LocalDate.now()))?.minutes ?: 0,
             )
         }.isSuccess
         if (!started) {
