@@ -92,6 +92,8 @@ object AutoTrack {
         prefs.planByArrival = true
         fav.targetMinute?.let { prefs.planMinuteOfDay = it }
         fav.bufferMin?.let { prefs.bufferMinutes = it }
+        prefs.planPrep = fav.prep
+        prefs.planPlace = fav.place
         prefs.planRev = prefs.planRev + 1
         val started = hasBackgroundLocation(context) && runCatching { TrackingService.start(context, plan, auto = true) }.isSuccess
         if (!started) {

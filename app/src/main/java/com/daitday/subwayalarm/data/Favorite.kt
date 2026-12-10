@@ -33,6 +33,8 @@ data class Favorite(
     val bufferMin: Int? = null,
     /** 장소 종류 (회사·면접·친구 약속…): 약속 몇 분 전 도착을 권할지 */
     val place: String? = null,
+    /** 이 경로의 아침 준비 항목 (씻기·식사…). null = 아직 안 정함 → 오전 약속이면 기본 준비, 오후·저녁이면 없음 */
+    val prep: List<RoutineItem>? = null,
 ) {
     fun effectivePlan(): Plan = plan ?: Plan.fromLegacy(from, to, busBefore, bus)
 
@@ -76,6 +78,7 @@ data class Favorite(
         .put("target", targetMinute ?: JSONObject.NULL)
         .put("buffer", bufferMin ?: JSONObject.NULL)
         .put("place", place ?: JSONObject.NULL)
+        .put("prep", prep?.let { org.json.JSONArray(RoutineItem.listToJson(it)) } ?: JSONObject.NULL)
 
     companion object {
         const val WEEKDAYS = 0b0011111
@@ -101,6 +104,7 @@ data class Favorite(
             targetMinute = if (o.isNull("target") || !o.has("target")) null else o.optInt("target"),
             bufferMin = if (o.isNull("buffer") || !o.has("buffer")) null else o.optInt("buffer"),
             place = if (o.isNull("place") || !o.has("place")) null else o.optString("place"),
+            prep = o.optJSONArray("prep")?.let { RoutineItem.listFromJson(it.toString()) },
         )
 
         fun listToJson(list: List<Favorite>): String = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()

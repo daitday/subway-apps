@@ -195,7 +195,9 @@ object DepartureAlarm {
     }
 
     /** 알람의 평소 준비 항목 (날씨 항목 빼고, 아침 기록 비율 적용) */
-    fun prepFor(prefs: Prefs, a: AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> = prefs.effectivePrep(a.prep ?: prefs.routine)
+    fun prepFor(prefs: Prefs, a: AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> = prefs.effectivePrep(
+        a.prep ?: a.favoriteId?.let { id -> prefs.favorites().firstOrNull { it.id == id } }?.let { prefs.routePrepOf(it) } ?: prefs.currentPlanPrep()
+    )
 
     internal fun onFire(context: Context, alarmId: Long, stage: Int, leaveAt: Long) {
         val prefs = Prefs(context)

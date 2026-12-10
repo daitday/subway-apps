@@ -540,12 +540,12 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                 LazyColumn {
                     item {
                         PlanChoice("지금 내 경로", vm.plan.summary().ifBlank { "비어 있음" }, draft.favoriteId == null) {
-                            draft = draft.copy(favoriteId = null); pickingPlan = false
+                            draft = draft.copy(favoriteId = null, prep = if (isNew || draft.prep == null) vm.prepForRoute(null) else draft.prep); pickingPlan = false
                         }
                     }
                     items(vm.favorites) { f ->
                         PlanChoice((if (f.starred) "⭐ " else "") + f.title, f.summary, draft.favoriteId == f.id) {
-                            draft = draft.copy(favoriteId = f.id); pickingPlan = false
+                            draft = draft.copy(favoriteId = f.id, prep = if (isNew || draft.prep == null) vm.prepForRoute(f.id) else draft.prep); pickingPlan = false
                         }
                     }
                 }

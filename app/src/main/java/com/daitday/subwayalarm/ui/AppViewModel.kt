@@ -143,6 +143,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 역순(돌아오는 길)은 약속 시각이 다르니 비움, 그 밖엔 지금 약속 시각 유지
             targetMinute = if (draftIsReverse) null else (saved?.targetMinute ?: if (planByArrival && planMinute >= 0) planMinute else null),
             bufferMin = saved?.bufferMin ?: bufferMinutes, place = if (draftIsReverse) null else (saved?.place ?: planPlace),
+            prep = if (draftIsReverse) emptyList() else (saved?.prep ?: planPrep),
         )
         saveFavorite(fav)
         draft = null
@@ -229,7 +230,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val fav = Favorite(
             now, name.trim().take(20), "", "",
             plan = a.plan, starred = a.source?.starred ?: false, savedAt = now,
-            targetMinute = null, bufferMin = a.source?.bufferMin ?: bufferMinutes,
+            targetMinute = null, bufferMin = a.source?.bufferMin ?: bufferMinutes, prep = emptyList(),
         )
         saveFavorite(fav)
         if (a.fromEditing) applyFavorite(fav)
@@ -286,7 +287,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val now = System.currentTimeMillis() + 1
             val r = Favorite(
                 now, name.trim().take(20), "", "", plan = rp, starred = fav.starred, savedAt = now,
-                targetMinute = null, bufferMin = fav.bufferMin ?: bufferMinutes,
+                targetMinute = null, bufferMin = fav.bufferMin ?: bufferMinutes, prep = emptyList(),
             )
             saveFavorite(r)
             message = "↩ '${r.title}'도 저장했어요" + (reverseNote(src, dropped)?.let { " · $it" } ?: "")
@@ -590,20 +591,45 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         wakeSoundName = name; prefs.wakeSoundName = name
     }
 
+    // ---- 경로별 아침 준비 (시간 계획의 기상 시각) ----
+    /** 지금 내 경로의 아침 준비 (null = 안 정함 → 오전 약속이면 기본, 오후·저녁이면 없음) */
+    var planPrep by mutableStateOf(prefs.planPrep)
+        private set
+    /** 지금 내 경로에 실제로 쓰는 준비 항목 */
+    val routePrep: List<com.daitday.subwayalarm.data.RoutineItem>
+        get() { routine; return planPrep ?: prefs.defaultPrepFor(if (planByArrival && planMinute >= 0) planMinute else null) }
+
+    /** 이 경로에 기본 아침 준비(씻기·옷 입기) 넣기 / 이 경로는 아침 준비 없음 */
+    fun useDefaultPrep() = saveRoutine(routine.map { it.copy(id = PlanLeg.newId()) })
+    fun clearRoutePrep() = saveRoutine(emptyList())
+
     private fun saveRoutine(list: List<com.daitday.subwayalarm.data.RoutineItem>) {
-        routine = list; prefs.routine = list; rescheduleDeparture()
+        planPrep = list; prefs.planPrep = list
+        syncPrepToSavedRoute()
+        rescheduleDeparture()
     }
     fun addRoutine(emoji: String, label: String, minutes: Int) =
-        saveRoutine(routine + com.daitday.subwayalarm.data.RoutineItem(PlanLeg.newId(), emoji, label, minutes))
+        saveRoutine(routePrep + com.daitday.subwayalarm.data.RoutineItem(PlanLeg.newId(), emoji, label, minutes))
+    fun addRoutinePreset(p: com.daitday.subwayalarm.data.RoutineItem.Companion.Preset) =
+        saveRoutine(routePrep + com.daitday.subwayalarm.data.RoutineItem.from(p))
     fun updateRoutine(id: Long, label: String, minutes: Int) =
-        saveRoutine(routine.map { if (it.id == id) it.copy(label = label, minutes = minutes) else it })
-    fun removeRoutine(id: Long) = saveRoutine(routine.filterNot { it.id == id })
+        saveRoutine(routePrep.map { if (it.id == id) it.copy(label = label, minutes = minutes) else it })
+    fun removeRoutine(id: Long) = saveRoutine(routePrep.filterNot { it.id == id })
     fun moveRoutine(id: Long, delta: Int) {
-        val list = routine.toMutableList()
+        val list = routePrep.toMutableList()
         val i = list.indexOfFirst { it.id == id }; val j = i + delta
         if (i < 0 || j !in list.indices) return
         list.add(j, list.removeAt(i)); saveRoutine(list)
     }
+
+    /** 지금 내 경로가 저장 경로면 준비 항목도 그 경로에 저장 */
+    private fun syncPrepToSavedRoute() {
+        val fav = favoriteForCurrent() ?: return
+        if (fav.prep == planPrep) return
+        favorites = favorites.map { if (it.id == fav.id) it.copy(prep = planPrep) else it }
+        prefs.saveFavorites(favorites)
+    }
+
     /** 기상 알람은 출발 알림과 따로 켜고 끌 수 있음 */
     fun setWakeAlarm(on: Boolean) {
         wakeAlarmOn = on; prefs.wakeAlarmOn = on
@@ -654,7 +680,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             hasTarget = target != null,
             bufferMin = bufferFor(a),
             offsetSec = b.totalSeconds(legMinutes),
-            routineMin = run { prepTick; autoPrep; prefs.effectivePrep(a.prep ?: routine).sumOf { it.minutes } },
+            routineMin = run { prepTick; autoPrep; prefs.effectivePrep(a.prep ?: routePrepFor(a)).sumOf { it.minutes } },
             summary = p.summary(),
             lat = b.route?.stops?.firstOrNull()?.station?.lat ?: a.lat,
             lon = b.route?.stops?.firstOrNull()?.station?.lon ?: a.lon,
@@ -676,8 +702,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var prepTick by mutableStateOf(0)
     fun changeAutoPrep(on: Boolean) { autoPrep = on; prefs.autoPrep = on; rescheduleDeparture() }
     /** 알람에 실제로 쓰는 준비 시간: 자동 조정이면 기록 기반, 아니면 내가 정한 항목 합 */
-    val effectivePrepMinutes: Int get() { prepTick; routine; autoPrep; return prefs.effectiveRoutine().sumOf { it.minutes } }
-    val effectiveRoutine: List<com.daitday.subwayalarm.data.RoutineItem> get() { prepTick; routine; autoPrep; return prefs.effectiveRoutine() }
+    /** 지금 내 경로의 준비 시간(분): 날씨 항목 빼고, 아침 기록 비율 적용 */
+    val effectivePrepMinutes: Int get() = effectiveRoutine.sumOf { it.minutes }
+    val effectiveRoutine: List<com.daitday.subwayalarm.data.RoutineItem> get() { prepTick; autoPrep; return prefs.effectivePrep(routePrep) }
     /** 화면이 다시 보일 때 새 기록 반영 */
     fun refreshPrepLearning() { prepTick++; rescheduleDeparture() }
 
@@ -760,6 +787,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         planMinute = prefs.planMinuteOfDay
         bufferMinutes = prefs.bufferMinutes
         planPlace = prefs.planPlace
+        planPrep = prefs.planPrep
     }
 
     fun refreshAlarms() { alarms = prefs.alarms }
@@ -806,14 +834,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 지금 내 경로가 저장된 경로와 같으면 그 저장 경로를 씀
             favoriteId = favoriteForCurrent()?.id,
             sound = wakeSound, soundName = wakeSoundName,
-            // 준비 항목은 알람마다: 처음엔 기본(씻기·옷 입기)에서 시작
-            prep = routine.map { it.copy(id = com.daitday.subwayalarm.data.PlanLeg.newId()) },
+            // 준비 항목: 처음엔 그 경로의 아침 준비에서 시작 (퇴근길처럼 준비가 없는 경로면 비어 있음)
+            prep = prepForRoute(favoriteForCurrent()?.id),
         )
     )
 
     // ---- 알람 준비 항목 (편집 중인 알람에만 적용, [저장]으로 확정) ----
     /** 이 알람의 준비 항목 (예전 알람이면 공통 항목에서 시작) */
-    fun prepOf(a: com.daitday.subwayalarm.data.AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> = a.prep ?: routine
+    fun prepOf(a: com.daitday.subwayalarm.data.AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> = a.prep ?: routePrepFor(a)
+
+    /** 알람이 쓰는 경로의 아침 준비 (저장 경로면 그 경로 것, 아니면 지금 내 경로 것) */
+    fun routePrepFor(a: com.daitday.subwayalarm.data.AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> =
+        favFor(a)?.let { prefs.routePrepOf(it) } ?: routePrep
+
+    /** 경로를 골랐을 때 알람 준비 항목을 그 경로 것으로 (새 id) */
+    fun prepForRoute(favId: Long?): List<com.daitday.subwayalarm.data.RoutineItem> =
+        (favId?.let { id -> favorites.firstOrNull { it.id == id } }?.let { prefs.routePrepOf(it) } ?: routePrep)
+            .map { it.copy(id = PlanLeg.newId()) }
 
     /** 화면 표시용: 평소 항목에 아침 기록 비율을 적용한 분 */
     fun effectivePrepOf(a: com.daitday.subwayalarm.data.AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> {
@@ -1004,7 +1041,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return Favorite(
             now, "", "", "", plan = plan, starred = starred, savedAt = now,
             targetMinute = if (planByArrival && planMinute >= 0) planMinute else null,
-            bufferMin = bufferMinutes, place = planPlace,
+            bufferMin = bufferMinutes, place = planPlace, prep = planPrep,
         )
     }
 
@@ -1055,6 +1092,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         fav.bufferMin?.let { bufferMinutes = it; prefs.bufferMinutes = it }
         planPlace = fav.place; prefs.planPlace = fav.place
+        planPrep = fav.prep; prefs.planPrep = fav.prep
         return journey != null
     }
 

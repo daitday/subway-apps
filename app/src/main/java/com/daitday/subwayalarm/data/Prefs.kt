@@ -108,6 +108,21 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putInt("planMinute", v).apply()
 
     /** 도착 목표 기준 계획에서 미리 도착할 여유 시간(분) */
+    /** 지금 내 경로의 아침 준비 항목 (null = 안 정함 → 약속 시각으로 기본값) */
+    var planPrep: List<RoutineItem>?
+        get() = RoutineItem.listFromJson(sp.getString("planPrep", null))
+        set(v) = sp.edit().putString("planPrep", v?.let { RoutineItem.listToJson(it) }).apply()
+
+    /** 경로에 준비 항목을 안 정했을 때: 오전(12시 전) 약속이면 기본 준비(씻기·옷 입기), 아니면 없음(퇴근길 등) */
+    fun defaultPrepFor(targetMinute: Int?): List<RoutineItem> =
+        if (targetMinute != null && targetMinute in 0 until 12 * 60) routine else emptyList()
+
+    /** 저장 경로의 아침 준비 */
+    fun routePrepOf(fav: Favorite): List<RoutineItem> = fav.prep ?: defaultPrepFor(fav.targetMinute)
+
+    /** 지금 내 경로의 아침 준비 */
+    fun currentPlanPrep(): List<RoutineItem> = planPrep ?: defaultPrepFor(if (planByArrival) planMinuteOfDay.takeIf { it >= 0 } else null)
+
     /** 지금 내 경로의 장소 종류 ([Place.types]의 key, 없으면 null) */
     var planPlace: String?
         get() = sp.getString("planPlace", null)

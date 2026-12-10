@@ -329,12 +329,19 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
             }
         }
 
-        // 아침 준비 (도착 목표 기준일 때)
+        // 아침 준비 (약속 시각 기준일 때) — 경로마다 따로: 퇴근길엔 없음
+        if (byArrival && vm.effectiveRoutine.isEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("⏰ 이 경로는 아침 준비 없음 (기상 계산 안 함)", fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.useDefaultPrep() }) { Text("+ 아침 준비", color = AppColors.Accent) }
+            }
+        }
         if (byArrival && vm.effectiveRoutine.isNotEmpty()) {
             var rt = start.minusMinutes(vm.effectivePrepMinutes.toLong())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(hhmm(rt), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
-                Text("⏰ 기상", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("⏰ 기상 (이 경로 전용)", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { vm.clearRoutePrep() }) { Text("준비 없음", color = AppColors.TextSecondary, fontSize = 12.sp) }
             }
             vm.effectiveRoutine.forEach { item ->
                 Row(
