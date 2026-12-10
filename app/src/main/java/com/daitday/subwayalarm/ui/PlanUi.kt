@@ -420,12 +420,12 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                     .fillMaxWidth()
                     .padding(top = 6.dp)
                     .background(AppColors.Accent.copy(alpha = 0.18f), RoundedCornerShape(14.dp))
-                    .clickable { vm.screen = Screen.Alarm }
+                    .clickable { vm.screen = if (vm.favoriteForCurrent() != null && vm.routeAlarms().isEmpty()) Screen.AlarmEdit(null) else Screen.Alarm }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("⏰ 이 경로로 알람 받기 · 아침 준비", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("⏰ 이 경로 전용 알람", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     Text(vm.alarmSummary(), fontSize = 12.sp, color = AppColors.TextSecondary)
                 }
                 Text("설정 ▸", fontSize = 14.sp, color = AppColors.Lavender)

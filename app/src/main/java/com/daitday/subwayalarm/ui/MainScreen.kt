@@ -128,7 +128,7 @@ fun MainScreen(
         }
 
         // 기상·출발 알람: 항상 보이는 카드
-        if (!tracking.active) AlarmCard(vm) { vm.screen = Screen.Alarm }
+        if (!tracking.active) AlarmCard(vm, onOpen = { vm.screen = Screen.Alarm }, onNewForRoute = { vm.screen = Screen.AlarmEdit(null) })
 
         FavoritesSection(
             favorites = vm.starredFavorites,

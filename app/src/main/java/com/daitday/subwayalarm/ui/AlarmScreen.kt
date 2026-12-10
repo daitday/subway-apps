@@ -226,8 +226,11 @@ private fun AlarmRow(vm: AppViewModel, a: AlarmItem, onClick: () -> Unit) {
 
 /** 메인 화면에 항상 보이는 알람 카드 */
 @Composable
-fun AlarmCard(vm: AppViewModel, onOpen: () -> Unit) {
-    val next = vm.nextAlarm()
+fun AlarmCard(vm: AppViewModel, onOpen: () -> Unit, onNewForRoute: () -> Unit = onOpen) {
+    // 지금 보고 있는 경로의 알람만 (출근 알람이 퇴근 경로에 보이지 않게)
+    val route = vm.favoriteForCurrent()
+    val next = vm.nextRouteAlarm()
+    val others = vm.alarms.count { it.enabled } - vm.routeAlarms().count { it.enabled }
     Row(
         Modifier
             .fillMaxWidth()
@@ -238,16 +241,25 @@ fun AlarmCard(vm: AppViewModel, onOpen: () -> Unit) {
     ) {
         Text("⏰", fontSize = 26.sp, modifier = Modifier.width(40.dp))
         Column(Modifier.weight(1f)) {
-            if (next != null) {
-                val (a, at) = next
-                Text("%s %02d:%02d %s".format(dayWord(at.toLocalDate()), at.hour, at.minute, if (a.wakeOn) "기상" else "출발 알림"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("📍 ${hm(a.targetMinute)} ${a.name.ifBlank { "도착" }} · ${a.repeatText()}", fontSize = 13.sp, color = AppColors.TextSecondary)
-            } else {
-                Text("기상·출발 알람", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                Text("약속 시각만 정하면 일어날 시각을 계산해요", fontSize = 13.sp, color = AppColors.TextSecondary)
+            when {
+                next != null -> {
+                    val (a, at) = next
+                    Text("%s %02d:%02d %s".format(dayWord(at.toLocalDate()), at.hour, at.minute, if (a.wakeOn) "기상" else "출발 알림"), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("'${route?.title}' 알람 · 📍 ${hm(a.targetMinute)} · ${a.repeatText()}", fontSize = 13.sp, color = AppColors.TextSecondary, maxLines = 1)
+                }
+                route != null -> {
+                    Text("'${route.title}' 경로 알람 없음", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("이 경로로 기상·출발 알람을 받으려면 만들기", fontSize = 13.sp, color = AppColors.TextSecondary)
+                }
+                else -> {
+                    Text("기상·출발 알람", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("경로를 저장하면 그 경로 전용 알람을 만들 수 있어요", fontSize = 13.sp, color = AppColors.TextSecondary)
+                }
             }
+            if (others > 0) Text("다른 경로 알람 ${others}개", fontSize = 12.sp, color = AppColors.TextSecondary)
         }
-        Text("알람 ▸", fontSize = 14.sp, color = AppColors.Lavender)
+        if (next == null && route != null) TextButton(onClick = onNewForRoute) { Text("+ 만들기", color = AppColors.Accent) }
+        else Text("알람 ▸", fontSize = 14.sp, color = AppColors.Lavender)
     }
 }
 
@@ -301,7 +313,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                 // ① 어떤 경로(약속)에 맞춰 깨울지
                 EditSection {
                     Text("🗺 어떤 경로에 맞춰 깨울까요?", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    PickRow(vm.planNameFor(draft), calc.summary.ifBlank { "경로가 비어 있어요" }) { pickingPlan = true }
+                    PickRow(vm.planNameFor(draft), if (draft.favoriteId == null) "알람은 경로마다 따로 붙어요. 눌러서 저장한 경로를 고르세요" else calc.summary.ifBlank { "경로가 비어 있어요" }) { pickingPlan = true }
                 }
 
                 // ② 경로에서 계산된 시간표 (직접 시간을 정하지 않음)
@@ -516,7 +528,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                     } else onClose()
                 },
-                enabled = (draft.wakeOn || draft.departOn) && calc.hasTarget,
+                enabled = (draft.wakeOn || draft.departOn) && calc.hasTarget && draft.favoriteId != null,
                 modifier = Modifier.weight(1.4f).height(56.dp),
                 shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
@@ -538,10 +550,27 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
             title = { Text("경로 고르기") },
             text = {
                 LazyColumn {
-                    item {
-                        PlanChoice("지금 내 경로", vm.plan.summary().ifBlank { "비어 있음" }, draft.favoriteId == null) {
-                            draft = draft.copy(favoriteId = null, prep = if (isNew || draft.prep == null) vm.prepForRoute(null) else draft.prep); pickingPlan = false
+                    // 알람은 저장한 경로에만 붙어요. 지금 내 경로가 저장 전이면 여기서 이름을 붙여 저장
+                    if (vm.plan.legs.isNotEmpty() && vm.favoriteForCurrent() == null) item {
+                        var newName by remember { mutableStateOf("") }
+                        Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("💾 지금 내 경로를 저장해서 쓰기", fontWeight = FontWeight.Bold)
+                            Text(vm.plan.summary(), fontSize = 12.sp, color = AppColors.TextSecondary)
+                            OutlinedTextField(
+                                value = newName, onValueChange = { newName = it.take(20) },
+                                label = { Text("경로 이름 (예: 출근)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                            )
+                            TextButton(onClick = {
+                                vm.saveCurrentRoute(newName)?.let { id ->
+                                    draft = draft.copy(favoriteId = id, prep = if (isNew || draft.prep == null) vm.prepForRoute(id) else draft.prep)
+                                }
+                                pickingPlan = false
+                            }, enabled = newName.isNotBlank()) { Text("저장하고 이 경로로") }
+                            HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f))
                         }
+                    }
+                    if (vm.favorites.isEmpty()) item {
+                        Text("저장한 경로가 없어요. 내 경로를 만들고 저장하면 그 경로에 알람을 붙일 수 있어요.", fontSize = 13.sp, color = AppColors.TextSecondary)
                     }
                     items(vm.favorites) { f ->
                         PlanChoice((if (f.starred) "⭐ " else "") + f.title, f.summary, draft.favoriteId == f.id) {

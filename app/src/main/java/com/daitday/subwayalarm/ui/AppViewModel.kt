@@ -643,21 +643,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var alarms by mutableStateOf(prefs.alarms)
         private set
 
-    /** 알람이 쓰는 경로: 고른 저장 경로, 없거나 지워졌으면 지금 '내 경로' */
+    /**
+     * 알람이 쓰는 경로: 알람은 항상 '저장한 경로' 하나에 붙어요 (내 경로를 바꿔도 알람은 그대로).
+     * 경로가 지워졌으면 빈 경로 → 약속 시각이 없어 울리지 않음.
+     */
     fun planFor(a: com.daitday.subwayalarm.data.AlarmItem): Plan =
-        a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id }?.effectivePlan() } ?: plan
+        a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id }?.effectivePlan() } ?: Plan(emptyList())
 
     fun planNameFor(a: com.daitday.subwayalarm.data.AlarmItem): String =
-        a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id }?.title } ?: "지금 내 경로"
+        a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id }?.title } ?: "경로를 고르세요"
 
     /** 알람이 쓰는 저장 경로 (없으면 null = 지금 내 경로) */
     private fun favFor(a: com.daitday.subwayalarm.data.AlarmItem): Favorite? =
         a.favoriteId?.let { id -> favorites.firstOrNull { it.id == id } }
 
     /** 경로의 약속 시각: 저장 경로면 그 경로에 저장된 시각, 지금 내 경로면 시간 계획의 도착 목표 */
-    fun targetFor(a: com.daitday.subwayalarm.data.AlarmItem): Int? {
-        val fav = favFor(a)
-        return if (fav != null) fav.targetMinute else if (planByArrival && planMinute >= 0) planMinute else null
+    fun targetFor(a: com.daitday.subwayalarm.data.AlarmItem): Int? = favFor(a)?.targetMinute
+
+    // ---- 경로별 알람 ----
+    /** 지금 내 경로(저장된 경로일 때)에 붙은 알람들 */
+    fun routeAlarms(): List<com.daitday.subwayalarm.data.AlarmItem> {
+        val id = favoriteForCurrent()?.id ?: return emptyList()
+        return alarms.filter { it.favoriteId == id }
+    }
+
+    fun nextRouteAlarm(): Pair<com.daitday.subwayalarm.data.AlarmItem, java.time.LocalDateTime>? =
+        routeAlarms().filter { it.enabled }.mapNotNull { a -> DepartureAlarm.nextFirstRing(a)?.let { a to it } }.minByOrNull { it.second }
+
+    /** 지금 내 경로를 저장하고 그 id를 돌려줌 (알람에 쓰려고) */
+    fun saveCurrentRoute(name: String): Long? {
+        val fav = newFavoriteForCurrent(false)?.copy(name = name.trim().take(20)) ?: return null
+        saveFavorite(fav)
+        return fav.id
+    }
+
+    /** 예전 알람('지금 내 경로'를 따라가던 알람)을 저장 경로에 붙임 — 한 번만 */
+    private fun migrateAlarmsToRoutes() {
+        val loose = prefs.alarms.filter { it.favoriteId == null }
+        if (loose.isEmpty()) return
+        var favId = favoriteForCurrent()?.id
+        if (favId == null && plan.legs.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            val f = Favorite(
+                now, loose.first().name.ifBlank { "알람 경로" }.take(20), "", "", plan = plan, starred = false, savedAt = now,
+                targetMinute = if (planByArrival && planMinute >= 0) planMinute else loose.first().targetMinute,
+                bufferMin = bufferMinutes, place = planPlace,
+            )
+            favorites = favorites + f
+            prefs.saveFavorites(favorites)
+            favId = f.id
+        }
+        if (favId == null) return
+        prefs.alarms = prefs.alarms.map { if (it.favoriteId == null) it.copy(favoriteId = favId) else it }
+        alarms = prefs.alarms
+        message = "⏰ 알람을 경로별로 바꿨어요 · 기존 알람은 '${favorites.first { it.id == favId }.title}' 경로에 붙였어요"
     }
 
     private fun bufferFor(a: com.daitday.subwayalarm.data.AlarmItem): Int = favFor(a)?.bufferMin ?: bufferMinutes
@@ -915,9 +954,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun nextAlarm(): Pair<com.daitday.subwayalarm.data.AlarmItem, java.time.LocalDateTime>? =
         alarms.filter { it.enabled }.mapNotNull { a -> DepartureAlarm.nextFirstRing(a)?.let { a to it } }.minByOrNull { it.second }
 
-    /** 시간 계획 카드의 바로가기 요약 */
+    /** 시간 계획 카드의 바로가기 요약: 이 경로의 알람만 */
     fun alarmSummary(): String {
-        val next = nextAlarm() ?: return if (alarms.isEmpty()) "알람 없음 · 눌러서 만들기" else "켜진 알람 없음"
+        if (favoriteForCurrent() == null) return "경로를 저장하면 이 경로 전용 알람을 만들 수 있어요"
+        val next = nextRouteAlarm() ?: return if (routeAlarms().isEmpty()) "이 경로엔 알람이 없어요 · 눌러서 만들기" else "이 경로 알람이 꺼져 있어요"
         val (a, at) = next
         val today = java.time.LocalDate.now()
         val day = when (at.toLocalDate()) { today -> "오늘"; today.plusDays(1) -> "내일"; else -> "${at.monthValue}/${at.dayOfMonth}" }
@@ -1068,7 +1108,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         favorites = favorites.filterNot { it.id == id }
         prefs.saveFavorites(favorites)
         ReminderScheduler.cancel(getApplication<Application>(), id)
-        // 이 경로를 쓰던 알람은 '지금 내 경로'로 다시 계산
+        // 이 경로를 쓰던 알람은 끔 (다른 경로로 바꾸거나 지우면 됨)
+        val used = prefs.alarms.count { it.favoriteId == id && it.enabled }
+        if (used > 0) {
+            prefs.alarms = prefs.alarms.map { if (it.favoriteId == id) it.copy(enabled = false) else it }
+            message = "이 경로를 쓰던 알람 ${used}개는 껐어요 · 알람에서 다른 경로를 골라 주세요"
+        }
         rescheduleDeparture()
     }
 
@@ -1122,7 +1167,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun boarded() = TrackingService.boarded(getApplication<Application>())
 
     init {
-        // 모든 상태가 준비된 뒤: 알람 시각을 지금 경로·기록 기준으로 맞추고 다시 예약
+        // 모든 상태가 준비된 뒤: 예전 공통 알람을 경로별로 옮기고, 알람 시각을 다시 계산해 예약
+        migrateAlarmsToRoutes()
         rescheduleDeparture()
     }
 }
