@@ -122,9 +122,6 @@ class AlarmRingActivity : ComponentActivity() {
                                     fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
                             }
                         } else {
-                                Text("더 자면 늦어요. 지금 일어나세요!", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
-                            }
-                        } else {
                             BigAction("🚶 지금 나서요 (추적 시작)", AppColors.Accent) {
                                 AlarmPlayer.stop(this@AlarmRingActivity)
                                 if (alarmId == DepartureAlarm.TEST_ALARM_ID) { finish(); return@BigAction }
