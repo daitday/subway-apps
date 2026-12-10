@@ -111,13 +111,14 @@ fun FavoritesSection(
 fun FavoriteDialog(
     initial: Favorite,
     isNew: Boolean,
-    onSave: (Favorite) -> Unit,
+    onSave: (Favorite, alsoReverse: Boolean) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(initial.name) }
     var starred by remember { mutableStateOf(initial.starred) }
+    var alsoReverse by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -136,12 +137,20 @@ fun FavoriteDialog(
                     Text("즐겨찾기 (메인 화면에 표시)", Modifier.weight(1f))
                     Switch(checked = starred, onCheckedChange = { starred = it })
                 }
+                if (isNew) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("↩", fontSize = 18.sp, modifier = Modifier.width(28.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("돌아오는 길(역순)도 저장")
+                        Text("예: '출근' → '출근 (돌아오는 길)'", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    }
+                    Switch(checked = alsoReverse, onCheckedChange = { alsoReverse = it })
+                }
                 Text("⏰ 알람은 메인 화면 [⏰ 알람]에서 이 경로를 골라 만들어요. 시각은 경로의 약속 시각으로 자동 계산돼요.", fontSize = 12.sp, color = AppColors.TextSecondary)
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(initial.copy(name = name.trim(), reminder = false, starred = starred))
+                onSave(initial.copy(name = name.trim(), reminder = false, starred = starred), isNew && alsoReverse)
             }) { Text("저장") }
         },
         dismissButton = {

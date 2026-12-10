@@ -303,8 +303,9 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         FavoriteDialog(
             initial = fav,
             isNew = isNew,
-            onSave = { saved ->
+            onSave = { saved, alsoReverse ->
                 vm.saveFavorite(saved)
+                if (alsoReverse) vm.saveReverseOf(saved)
                 editingFavorite = null
                 if (saved.reminder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Notifications.canPost(context)) {
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)

@@ -13,6 +13,7 @@ import com.daitday.subwayalarm.data.BusLeg
 import com.daitday.subwayalarm.data.BusRouteInfo
 import com.daitday.subwayalarm.data.BusStop
 import com.daitday.subwayalarm.data.Favorite
+import com.daitday.subwayalarm.data.BusReverse
 import com.daitday.subwayalarm.data.Plan
 import com.daitday.subwayalarm.data.PlanLeg
 import com.daitday.subwayalarm.data.Prefs
@@ -143,16 +144,77 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         editLegs(editingPlan.legs.map { if (it.id == id) PlanLeg.Walk(id, label, minutes) else it })
 
     /** 출발·도착을 뒤집음 (퇴근길). 버스 구간은 반대 방향 정류장이 달라서 지웁니다. */
+    /** 지금 경로를 반대 방향으로 (편집 중인 경로에 적용 → [적용]으로 확정) */
     fun reversePlan() {
-        val hadBus = editingPlan.legs.any { it is PlanLeg.Bus }
-        editLegs(editingPlan.legs.reversed().mapNotNull {
-            when (it) {
-                is PlanLeg.Subway -> PlanLeg.Subway(it.id, it.to, it.from)
-                is PlanLeg.Bus -> null
-                is PlanLeg.Walk -> it
+        val src = editingPlan
+        viewModelScope.launch {
+            val (rp, dropped) = reversed(src)
+            editLegs(rp.legs)
+            message = reverseMessage(src, dropped, "방향을 바꿨어요")
+        }
+    }
+
+    /**
+     * 역순(돌아오는 길) 경로 만들기.
+     * 걷기·지하철은 순서와 방향을 뒤집고, 버스는 같은 노선의 반대 방향 정류장을 찾아 뒤집어요(버스 인증키 필요).
+     * @return 역순 경로와 못 뒤집어서 뺀 버스 구간 수
+     */
+    suspend fun reversed(p: Plan): Pair<Plan, Int> {
+        var dropped = 0
+        val legs = p.legs.reversed().mapNotNull { leg ->
+            when (leg) {
+                is PlanLeg.Subway -> PlanLeg.Subway(leg.id, leg.to, leg.from)
+                is PlanLeg.Walk -> leg.copy(label = reverseWalkLabel(leg.label))
+                is PlanLeg.Bus -> {
+                    val seg = if (busKeys.isEmpty) null else runCatching {
+                        val b = leg.leg
+                        val all = BusApi.stops(busKeys, BusRouteInfo(b.region, b.routeId, b.routeName, b.typeName, "", b.color))
+                        BusReverse.segment(all, b)
+                    }.getOrNull()
+                    if (seg == null) { dropped++; null } else PlanLeg.Bus(leg.id, leg.leg.copy(stops = seg))
+                }
             }
-        })
-        if (hadBus) message = "방향을 바꿔서 버스 구간은 지웠어요. 반대 방향 버스를 다시 추가해 주세요"
+        }
+        return Plan(legs) to dropped
+    }
+
+    private fun reverseWalkLabel(label: String): String = when {
+        label.contains("→") -> label.split("→").map { it.trim() }.reversed().joinToString(" → ")
+        label == "목적지까지 걷기" -> "출발지 → 정류장"
+        else -> label
+    }
+
+    private fun reverseMessage(src: Plan, dropped: Int, done: String): String = when {
+        dropped == 0 && src.legs.any { it is PlanLeg.Bus } -> "$done. 버스는 같은 노선의 반대 방향 정류장으로 바꿨어요"
+        dropped == 0 -> done
+        busKeys.isEmpty -> "$done. 버스 인증키가 없어서 버스 구간 ${dropped}개는 뺐어요. 반대 방향 버스를 다시 추가해 주세요"
+        else -> "$done. 반대 방향 정류장을 못 찾은 버스 구간 ${dropped}개는 뺐어요. 다시 추가해 주세요"
+    }
+
+    /**
+     * 역순 경로를 새로 저장 (예: '출근' → '출근 (돌아오는 길)').
+     * [fav]가 null이면 지금 내 경로의 역순. 약속 시각은 비워 두니 불러와서 정하면 돼요.
+     */
+    fun saveReverseOf(fav: Favorite?) {
+        val src = fav?.effectivePlan() ?: plan
+        if (src.legs.isEmpty()) return
+        viewModelScope.launch {
+            val (rp, dropped) = reversed(src)
+            if (rp.legs.isEmpty()) { message = "역순으로 만들 구간이 없어요"; return@launch }
+            favorites.find { it.effectivePlan().signature() == rp.signature() }?.let {
+                message = "역순 경로는 이미 '${it.title}'(으)로 저장돼 있어요"; return@launch
+            }
+            val now = System.currentTimeMillis()
+            val base = fav?.name?.trim().orEmpty()
+            saveFavorite(
+                Favorite(
+                    now, if (base.isEmpty()) "" else "$base (돌아오는 길)".take(20), "", "",
+                    plan = rp, starred = fav?.starred ?: false, savedAt = now,
+                    targetMinute = null, bufferMin = fav?.bufferMin ?: bufferMinutes,
+                )
+            )
+            message = reverseMessage(src, dropped, "↩ 역순 경로를 저장했어요")
+        }
     }
 
     // ---------- 지하철 구간 고르기 ----------

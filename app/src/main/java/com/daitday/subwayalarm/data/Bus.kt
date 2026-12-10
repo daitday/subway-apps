@@ -340,3 +340,43 @@ object BusApi {
         return null
     }
 }
+
+/**
+ * 역순(돌아오는 길) 버스 구간 찾기.
+ * 같은 노선의 전체 정류장 목록에서, 원래 '내린 곳' 근처(길 건너편 포함) 정류장에서 타서
+ * 원래 '탄 곳' 근처 정류장에서 내리는 가장 짧은 구간을 찾습니다. 순환 노선이면 끝에서 처음으로 이어서 봅니다.
+ */
+object BusReverse {
+    /** 같은 곳으로 볼 거리(m): 길 건너편 정류장까지 */
+    private const val NEAR_M = 350.0
+
+    fun segment(all: List<BusStop>, leg: BusLeg): List<BusStop>? {
+        if (all.size < 2) return null
+        fun near(a: BusStop, b: BusStop) = dist(a, b) <= NEAR_M
+        val starts = all.indices.filter { near(all[it], leg.alight) }
+        val ends = all.indices.filter { near(all[it], leg.board) }
+        var best: Pair<Int, Int>? = null
+        var bestScore = Double.MAX_VALUE
+        for (i in starts) for (j in ends) {
+            if (i == j) continue
+            val hops = if (j > i) j - i else j + all.size - i   // j < i 는 순환으로 이어짐
+            // 짧을수록, 원래 정류장에 가까울수록 좋고, 순환(넘어가기)은 조금 불리하게
+            val score = hops + (dist(all[i], leg.alight) + dist(all[j], leg.board)) / 200.0 + (if (j < i) 3.0 else 0.0)
+            if (score < bestScore) { bestScore = score; best = i to j }
+        }
+        val (i, j) = best ?: return null
+        val seg = if (j > i) all.subList(i, j + 1) else all.subList(i, all.size) + all.subList(0, j + 1)
+        // 원래 구간보다 터무니없이 길면(반대 방향을 못 찾음) 쓰지 않음
+        if (seg.size > maxOf(leg.stops.size * 3, leg.stops.size + 15)) return null
+        return seg
+    }
+
+    private fun dist(a: BusStop, b: BusStop): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(b.lat - a.lat)
+        val dLon = Math.toRadians(b.lon - a.lon)
+        val x = Math.sin(dLat / 2).let { it * it } +
+            Math.cos(Math.toRadians(a.lat)) * Math.cos(Math.toRadians(b.lat)) * Math.sin(dLon / 2).let { it * it }
+        return 2 * r * Math.asin(Math.sqrt(x))
+    }
+}

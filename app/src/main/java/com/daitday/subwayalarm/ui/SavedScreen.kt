@@ -94,6 +94,7 @@ fun SavedScreen(
                             onStart = { onStart(fav) },
                             onToggleStar = { vm.toggleStar(fav) },
                             onEdit = { onEdit(fav) },
+                            onReverse = { vm.saveReverseOf(fav) },
                             onDelete = { confirmDelete = fav },
                         )
                     }
@@ -160,6 +161,7 @@ private fun SavedRow(
     onStart: () -> Unit,
     onToggleStar: () -> Unit,
     onEdit: () -> Unit,
+    onReverse: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val plan = fav.effectivePlan()
@@ -205,6 +207,9 @@ private fun SavedRow(
             ) { Icon(Icons.Default.PlayArrow, "바로 추적 시작", tint = Color.White) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onReverse) {
+                Text("↩ 역순 저장", fontSize = 13.sp, color = AppColors.TextSecondary)
+            }
             TextButton(onClick = onEdit) {
                 Icon(Icons.Default.Edit, null, Modifier.size(16.dp), tint = AppColors.TextSecondary)
                 Spacer(Modifier.width(4.dp))
