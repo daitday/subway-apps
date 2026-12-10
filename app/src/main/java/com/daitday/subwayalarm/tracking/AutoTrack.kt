@@ -77,8 +77,10 @@ object AutoTrack {
         val item = prefs.autoTrack.firstOrNull { it.favoriteId == favId && it.enabled }
         val fav = prefs.favorites().firstOrNull { it.id == favId }
         if (item != null && fav != null && fav.targetMinute != null) {
-            if (TrackingState.state.value.active) {
-                notify(context, favId, "🛰 '${fav.title}' 자동 추적은 건너뛰었어요", "다른 경로를 추적하는 중이라 한 번에 하나만 추적해요.", null)
+            val cur = TrackingState.state.value
+            if (cur.active) {
+                val why = if (cur.favId == favId) "이미 '${fav.title}'을(를) 추적 중이에요." else "'${cur.routeName.ifBlank { "다른 경로" }}'을(를) 추적 중이라 한 번에 하나만 추적해요."
+                notify(context, favId, "🛰 '${fav.title}' 자동 추적은 건너뛰었어요", why, null)
             } else start(context, fav)
         }
         schedule(context)   // 다음 회차
@@ -97,7 +99,7 @@ object AutoTrack {
         prefs.planRev = prefs.planRev + 1
         val started = hasBackgroundLocation(context) && runCatching {
             TrackingService.start(
-                context, plan, auto = true, favId = fav.id,
+                context, plan, auto = true, favId = fav.id, name = fav.title,
                 applied = if (!com.daitday.subwayalarm.data.Predictor.enabled(context)) 0
                 else com.daitday.subwayalarm.data.Predictor.predict(context, fav.id, java.time.LocalDate.now(), DepartureAlarm.weatherKindFor(prefs, fav.id, java.time.LocalDate.now()))?.minutes ?: 0,
             )

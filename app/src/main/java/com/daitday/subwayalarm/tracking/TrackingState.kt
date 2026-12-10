@@ -6,6 +6,12 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class TrackingSnapshot(
     val active: Boolean = false,
+    /** 추적 중인 경로 이름 (저장 경로면 그 이름) */
+    val routeName: String = "",
+    /** 저장 경로 id (-1 = 저장 안 한 경로) */
+    val favId: Long = -1,
+    /** 🛰 자동 추적으로 시작됐는지 */
+    val auto: Boolean = false,
     /** 추적 중인 경로의 역 이름 목록(화면의 경로와 같은지 확인용) */
     val stationNames: List<String> = emptyList(),
     val currentIndex: Int = 0,

@@ -122,13 +122,24 @@ fun MainScreen(
         ) { vm.screen = Screen.Alarm }
         if (showAdmin) AdminLoginDialog(vm, onDismiss = { showAdmin = false }, onLoggedIn = { showAdmin = false; vm.screen = Screen.Dev })
 
+        // ===== 현황판: 지금 무엇을 해야 하는지 (추적 상태·경로 이름·다음 행동·알람·자동 추적) =====
+        StatusBoard(
+            vm = vm, tracking = tracking, built = built,
+            trackingThisRoute = trackingThisRoute, currentIndex = currentIndex,
+            onStartTracking = onStartTracking,
+            onSave = {
+                when {
+                    vm.draft != null -> applyAsk = true
+                    vm.favoriteForCurrent() != null -> vm.saveTimePlan()
+                    else -> onSaveCurrent(false)
+                }
+            },
+        )
+
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
             PillButton("저장 목록", Icons.Default.Bookmarks, Modifier.weight(1f), onClick = onShowSaved)
         }
-
-        // 기상·출발 알람: 항상 보이는 카드
-        if (!tracking.active) AlarmCard(vm, onOpen = { vm.screen = Screen.Alarm }, onNewForRoute = { vm.screen = Screen.AlarmEdit(null) })
 
         FavoritesSection(
             favorites = vm.starredFavorites,
@@ -216,62 +227,33 @@ fun MainScreen(
             else if (vm.plan.legs.isNotEmpty() && !isActive) SaveRow(vm, onSaveCurrent, onEditFavorite)
 
             if (journey != null) {
-                if (currentIndex != null) {
-                    TrackingStatus(
-                        journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking,
-                        if (tracking.remainingSec > 0) tracking.remainingSec else built.remainingSeconds(currentIndex, vm.legMinutes),
-                        onBoarded = {},
-                    )
-                }
                 Spacer(Modifier.height(4.dp))
                 RouteDiagram(journey, currentIndex)
             }
         }
 
-        // ---- 시간 계획 ----
+        // ---- 시간 계획 (자세히: 접어 두고 필요할 때 펼침) ----
         if (journey != null && currentIndex == null) {
-            TimePlanner(vm, built)
-        }
-
-        when {
-            tracking.alarmRinging -> BigButton("알람 끄기", Icons.Default.NotificationsOff, Color(0xFFD14343)) { vm.stopAlarm() }
-            isActive -> BigButton("추적 중지", Icons.Default.Stop, Color(0xFF5B5868)) { vm.stopTracking() }
-            else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                // 💾 저장/적용: 편집 중이면 적용하고 저장, 저장된 경로면 시간 계획까지 저장, 처음이면 이름 붙여 저장
-                val savedRoute = vm.favoriteForCurrent()
-                OutlinedButton(
-                    onClick = {
-                        when {
-                            vm.draft != null -> applyAsk = true
-                            savedRoute != null -> vm.saveTimePlan()
-                            else -> onSaveCurrent(false)
-                        }
-                    },
-                    enabled = vm.editingPlan.legs.isNotEmpty(),
-                    modifier = Modifier.weight(1f).height(64.dp),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, AppColors.Accent),
-                ) {
-                    Text(
-                        when { vm.draft != null -> "✓ 적용·저장"; savedRoute != null -> "💾 저장"; else -> "💾 경로 저장" },
-                        fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary, maxLines = 1,
-                    )
+            var openPlan by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(AppColors.Card, RoundedCornerShape(20.dp))
+                    .clickable { openPlan = !openPlan }
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("⏰ 시간 계획 자세히", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("약속·장소·나설 수 있는 시각·아침 준비·구간별 시간", fontSize = 12.sp, color = AppColors.TextSecondary)
                 }
-                Box(Modifier.weight(1.6f)) {
-                    BigButton("추적 시작", Icons.Default.PlayArrow, AppColors.Accent, enabled = journey != null, onClick = onStartTracking)
-                }
+                Text(if (openPlan) "접기 ▴" else "펼치기 ▾", color = AppColors.Lavender, fontSize = 14.sp)
             }
+            if (openPlan) TimePlanner(vm, built)
         }
 
-        OutlinedButton(
-            onClick = onExit,
-            modifier = Modifier.fillMaxWidth().height(64.dp),
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.5.dp, AppColors.Outline),
-        ) {
-            Icon(Icons.Default.Close, null, tint = AppColors.Lavender)
-            Spacer(Modifier.width(10.dp))
-            Text("앱 종료", fontSize = 20.sp, color = AppColors.Lavender)
+        TextButton(onClick = onExit, modifier = Modifier.fillMaxWidth()) {
+            Text("앱 종료", fontSize = 15.sp, color = AppColors.TextSecondary)
         }
     }
 }
@@ -670,6 +652,168 @@ private fun SaveRow(
         ) {
             Text("💾 '${saved.title}'(으)로 저장됨", fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
             Text("이름 바꾸기", fontSize = 13.sp, color = AppColors.Accent)
+        }
+    }
+}
+
+
+/**
+ * 🟦 현황판: 화면 맨 위에서 '지금 상태와 다음 행동'을 한눈에.
+ *  - 추적 중: ▶ 직접 / 🛰 자동 추적 중 + 경로 이름, 지금 위치·도착 예정·목표 대비, [추적 중지]
+ *  - 대기 중: 보고 있는 경로 이름, 탈 시각·나설 시각·🎯 도착 목표, 다음 알람, 자동 추적 예정, 🤖 예측, [💾 저장] [▶ 추적 시작]
+ */
+@Composable
+private fun StatusBoard(
+    vm: AppViewModel,
+    tracking: TrackingSnapshot,
+    built: com.daitday.subwayalarm.data.BuiltPlan,
+    trackingThisRoute: Boolean,
+    currentIndex: Int?,
+    onStartTracking: () -> Unit,
+    onSave: () -> Unit,
+) {
+    fun hm(t: java.time.LocalTime) = "%02d:%02d".format(t.hour, t.minute)
+    fun hmMs(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { hm(it) }
+    fun dayWord(d: java.time.LocalDate): String {
+        val today = java.time.LocalDate.now()
+        return when (d) { today -> "오늘"; today.plusDays(1) -> "내일"; else -> "${"월화수목금토일"[d.dayOfWeek.value - 1]}요일" }
+    }
+    val journey = built.route
+    val saved = vm.favoriteForCurrent()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .background(
+                if (tracking.active) AppColors.Accent.copy(alpha = 0.28f) else AppColors.Card,
+                RoundedCornerShape(28.dp),
+            )
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (tracking.alarmRinging) {
+            BigButton("알람 끄기", Icons.Default.NotificationsOff, Color(0xFFD14343)) { vm.stopAlarm() }
+        }
+        when {
+            // ---------- 추적 중 ----------
+            tracking.active -> {
+                Text(
+                    (if (tracking.auto) "🛰 자동 추적 중" else "▶ 추적 중") + " · " + tracking.routeName.ifBlank { "내 경로" },
+                    fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (trackingThisRoute && journey != null && currentIndex != null) {
+                    TrackingStatus(
+                        journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking,
+                        if (tracking.remainingSec > 0) tracking.remainingSec else built.remainingSeconds(currentIndex, vm.legMinutes),
+                        onBoarded = {},
+                    )
+                } else {
+                    // 아래 화면엔 다른 경로가 열려 있을 때: 추적 중인 경로의 현황만
+                    tracking.etaWallMs?.let { eta ->
+                        Text("🏁 ${hmMs(eta)} 도착 예정", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    }
+                    tracking.plannedArrivalMs?.let { Text("🎯 목표 ${hmMs(it)}", fontSize = 15.sp, color = AppColors.TextSecondary) }
+                    ScheduleLine(tracking)
+                    Text("아래에는 다른 경로가 열려 있어요", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    if (tracking.favId >= 0) TextButton(onClick = { vm.showTrackedRoute(tracking.favId) }) {
+                        Text("추적 중인 '${tracking.routeName}' 보기", color = AppColors.Accent)
+                    }
+                }
+                BigButton("추적 중지", Icons.Default.Stop, Color(0xFF5B5868)) { vm.stopTracking() }
+            }
+            // ---------- 대기 중 ----------
+            else -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "🗺 " + (saved?.title ?: if (vm.plan.legs.isEmpty()) "경로를 만들어 주세요" else "저장 안 한 경로"),
+                        fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (tracking.arrived) Text("✅ 도착 완료", fontSize = 13.sp, color = Color(0xFF8BD17C))
+                }
+                if (journey != null) {
+                    val c = timePlanCalc(ctx, vm, built)
+                    if (c.byArrival) {
+                        if (c.boardAt != null && c.firstRide != null) {
+                            Text(
+                                "${if (c.firstRide.isBus) "🚌" else "🚇"} ${hm(c.boardAt)} ${c.firstRide.label} 타기",
+                                fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Text(
+                            (if (c.readyLate > 0) "🚪 ${hm(c.start)}에 나서요" else "🚪 ${hm(c.start)}까지 나서기") +
+                                (if (c.readyLate > 0) " · 🏁 ${hm(c.arrive)} 도착 예상" else " · 🎯 ${hm(c.arriveGoal)} 도착"),
+                            fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            "📍 약속 ${hm(c.arriveGoal.plusMinutes(c.buffer.toLong()))}" +
+                                (com.daitday.subwayalarm.data.Place.of(vm.planPlace)?.let { " · ${it.emoji} ${it.name}" } ?: "") +
+                                (if (c.buffer > 0) " · ${c.buffer}분 일찍 도착" else ""),
+                            fontSize = 13.sp, color = AppColors.TextSecondary,
+                        )
+                    } else {
+                        Text("🚪 ${hm(c.start)} 출발 → 🏁 ${hm(c.arrive)} 도착", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                // 이 경로의 알람·자동 추적·예측 (한 줄씩)
+                HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.35f))
+                val nextAlarm = vm.nextRouteAlarm()
+                Row(
+                    Modifier.fillMaxWidth().clickable { vm.screen = if (saved != null && vm.routeAlarms().isEmpty()) Screen.AlarmEdit(null) else Screen.Alarm },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when {
+                            nextAlarm != null -> "⏰ ${dayWord(nextAlarm.second.toLocalDate())} ${hm(nextAlarm.second.toLocalTime())} ${if (nextAlarm.first.wakeOn) "기상" else "출발 알림"}"
+                            saved != null -> "⏰ 이 경로 알람 없음 · 만들기"
+                            else -> "⏰ 경로를 저장하면 알람을 만들 수 있어요"
+                        },
+                        fontSize = 14.sp, modifier = Modifier.weight(1f),
+                    )
+                    Text("▸", color = AppColors.Lavender)
+                }
+                val myAuto = saved?.let { vm.autoTrackFor(it.id) }
+                val nextAuto = vm.nextAutoTrack()
+                when {
+                    myAuto != null -> com.daitday.subwayalarm.tracking.AutoTrack.nextStart(myAuto)?.let { at ->
+                        Text("🛰 자동 추적 예정 · ${dayWord(at.toLocalDate())} ${hm(at.toLocalTime())}에 스스로 시작", fontSize = 14.sp, color = AppColors.Lavender)
+                    }
+                    nextAuto != null -> Text(
+                        "🛰 다음 자동 추적: '${nextAuto.first}' ${dayWord(nextAuto.second.toLocalDate())} ${hm(nextAuto.second.toLocalTime())}",
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
+                    )
+                }
+                if (saved != null && vm.aiPredict) {
+                    vm.routePrediction(java.time.LocalDate.now())?.takeIf { it.minutes > 0 }?.let { p ->
+                        Text("🤖 오늘은 ${p.minutes}분 일찍 나서세요 (알람에 반영됨)", fontSize = 14.sp, color = Color(0xFFFFC947))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+                    OutlinedButton(
+                        onClick = onSave,
+                        enabled = vm.editingPlan.legs.isNotEmpty(),
+                        modifier = Modifier.weight(1f).height(64.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        border = BorderStroke(1.dp, AppColors.Accent),
+                    ) {
+                        Text(
+                            when { vm.draft != null -> "✓ 적용·저장"; saved != null -> "💾 저장"; else -> "💾 경로 저장" },
+                            fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary, maxLines = 1,
+                        )
+                    }
+                    Box(Modifier.weight(1.6f)) {
+                        BigButton(
+                            if (myAuto != null) "지금 추적 시작" else "추적 시작", Icons.Default.PlayArrow, AppColors.Accent,
+                            enabled = journey != null, onClick = onStartTracking,
+                        )
+                    }
+                }
+                if (myAuto != null) Text(
+                    "자동 추적이 켜진 경로예요. 지금 누르면 바로 시작하고, 예정된 자동 추적은 이미 추적 중이면 건너뛰어요.",
+                    fontSize = 11.sp, color = AppColors.TextSecondary,
+                )
+            }
         }
     }
 }

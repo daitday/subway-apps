@@ -890,6 +890,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun autoTrackFor(favId: Long): com.daitday.subwayalarm.data.AlarmItem? = autoTrack.firstOrNull { it.favoriteId == favId }
 
+    /** 🛰 다음 자동 추적 (경로 이름, 시작 시각) — 현황판 표시용 */
+    fun nextAutoTrack(): Pair<String, java.time.LocalDateTime>? =
+        autoTrack.filter { it.enabled }.mapNotNull { a ->
+            com.daitday.subwayalarm.tracking.AutoTrack.nextStart(a)?.let { (a.name.ifBlank { favorites.firstOrNull { f -> f.id == a.favoriteId }?.title ?: "경로" }) to it }
+        }.minByOrNull { it.second }
+
+    /** 추적 중인 저장 경로를 내 경로로 불러오기 (다른 경로를 보고 있을 때) */
+    fun showTrackedRoute(favId: Long) { favorites.firstOrNull { it.id == favId }?.let { applyFavorite(it) } }
+
     /**
      * 고른 경로들을 자동 추적으로 켜요 (고른 것만 남기고 나머지는 끔).
      * 약속 시각이 없거나, 계획 시간(시작 ~ 약속)이 겹치는 경로가 있으면 켜지 않고 이유를 돌려줘요.
@@ -1294,6 +1303,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         TrackingService.start(
             getApplication<Application>(), plan,
             favId = favoriteForCurrent()?.id,
+            name = favoriteForCurrent()?.title ?: plan.summary(),
             applied = if (aiPredict) routePrediction(java.time.LocalDate.now())?.minutes ?: 0 else 0,
         )
         // 이 경로를 실제로 나선 시각 기록 → '보통 몇 시에 나서는지' 학습 (퇴근 시각 보정)

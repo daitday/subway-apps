@@ -225,24 +225,38 @@ internal fun WalkDialog(
 
 // ======================= 시간 계획 =======================
 
-/**
- * 출발 시각 기준 → 도착 예정, 또는 도착 목표 → 나가야 할 시각.
- * 단계마다 시각을 보여주고, 눌러서 내 기록(분)을 입력합니다.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
+/** 시간 계획 계산 결과 (현황판과 시간 계획 화면이 같은 값을 쓰도록 한 곳에서 계산) */
+data class TimeCalc(
+    val byArrival: Boolean,
+    val buffer: Int,
+    val boardLearn: BoardLog.Learned?,
+    val overrides: Map<String, Int>,
+    val total: Int,
+    /** 계산상 나서야 할 시각 */
+    val startNeed: LocalTime,
+    /** 🎯 도착 목표 */
+    val arriveGoal: LocalTime,
+    /** 나설 수 있는 시각 때문에 늦어지는 분 */
+    val readyLate: Int,
+    /** 실제로 나설 시각 */
+    val start: LocalTime,
+    /** 도착 (예상) */
+    val arrive: LocalTime,
+    /** 첫 탈것 타는 시각과 이름 */
+    val boardAt: LocalTime?,
+    val firstRide: TimeItem?,
+)
+
+fun timePlanCalc(ctx: android.content.Context, vm: AppViewModel, built: BuiltPlan, now: LocalTime = LocalTime.now()): TimeCalc {
     val rawOverrides = vm.legMinutes
     val byArrival = vm.planByArrival
     val baseMinute = vm.planMinute
-    val now = LocalTime.now()
     val buffer = if (byArrival) vm.bufferMinutes else 0
     val start0: LocalTime = if (byArrival) {
         LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong())
             .minusSeconds(built.totalSeconds(rawOverrides).toLong()).minusMinutes(buffer.toLong())
     } else if (baseMinute < 0) now else LocalTime.of(0, 0).plusMinutes(baseMinute.toLong())
     // 첫 수단이 버스면: 최근 3일 실제 탑승 기록으로 '평소 타는 버스'에 맞춤 (첫날은 기준표대로)
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val firstRideItem = built.items.firstOrNull { it.kind == TimeItem.Kind.RIDE }
     val preItems = if (firstRideItem == null) emptyList() else built.items.takeWhile { it !== firstRideItem }
     val boardLearn: BoardLog.Learned? = if (byArrival && firstRideItem?.isBus == true) {
@@ -254,12 +268,10 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
     val firstWaitItem = preItems.lastOrNull { it.kind == TimeItem.Kind.WAIT }
     val overrides = if (learnedBoard != null && firstWaitItem != null) rawOverrides + (firstWaitItem.key to BoardLog.MARGIN_MIN) else rawOverrides
     val total = built.totalSeconds(overrides)
-    // 계산상 '나서야 할' 시각과 그때 나서면 도착하는 🎯 목표
     val startNeed: LocalTime = if (learnedBoard != null) {
         LocalTime.of(learnedBoard / 60, learnedBoard % 60).minusSeconds(preItems.sumOf { built.itemSeconds(it, overrides) }.toLong())
     } else start0
     val arriveGoal = startNeed.plusSeconds(total.toLong())
-    // 나설 수 있는 시각(퇴근 등 + 보통 늦어지는 분)이 더 늦으면 그 시각부터 다시 계산: 탈 시각·시간표·도착이 모두 갱신
     val readyLate: Int = if (byArrival && vm.planReady >= 0) {
         var d = vm.planReady + vm.planReadyDelay - (startNeed.hour * 60 + startNeed.minute)
         if (d > 720) d -= 1440
@@ -268,6 +280,31 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
     } else 0
     val start: LocalTime = startNeed.plusMinutes(readyLate.toLong())
     val arrive = start.plusSeconds(total.toLong())
+    val boardAt = firstRideItem?.let { r -> start.plusSeconds(built.items.takeWhile { it !== r }.sumOf { built.itemSeconds(it, overrides) }.toLong()) }
+    return TimeCalc(byArrival, buffer, boardLearn, overrides, total, startNeed, arriveGoal, readyLate, start, arrive, boardAt, firstRideItem)
+}
+
+/**
+ * 출발 시각 기준 → 도착 예정, 또는 도착 목표 → 나가야 할 시각.
+ * 단계마다 시각을 보여주고, 눌러서 내 기록(분)을 입력합니다.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val now = LocalTime.now()
+    val calc = timePlanCalc(ctx, vm, built, now)
+    val byArrival = calc.byArrival
+    val baseMinute = vm.planMinute
+    val buffer = calc.buffer
+    val boardLearn = calc.boardLearn
+    val overrides = calc.overrides
+    val total = calc.total
+    val startNeed = calc.startNeed
+    val arriveGoal = calc.arriveGoal
+    val readyLate = calc.readyLate
+    val start = calc.start
+    val arrive = calc.arrive
     var picking by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TimeItem?>(null) }
     var editingWalkId by remember { mutableStateOf<Long?>(null) }

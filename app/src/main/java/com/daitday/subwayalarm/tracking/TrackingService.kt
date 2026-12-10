@@ -210,7 +210,12 @@ class TrackingService : Service() {
         firedAlerts.clear()
         AlarmPlayer.stop(this)
         TrackingState.update {
-            TrackingSnapshot(active = true, stationNames = r.stops.map { s -> s.station.name })
+            TrackingSnapshot(
+                active = true, stationNames = r.stops.map { s -> s.station.name },
+                routeName = intent.getStringExtra(EXTRA_NAME).orEmpty(),
+                favId = intent.getLongExtra(EXTRA_FAV, -1L),
+                auto = intent.getBooleanExtra(EXTRA_AUTO, false),
+            )
         }
         requestLocationUpdates()
 
@@ -590,6 +595,7 @@ class TrackingService : Service() {
         private const val EXTRA_AUTO = "auto"
         private const val EXTRA_FAV = "favId"
         private const val EXTRA_APPLIED = "applied"
+        private const val EXTRA_NAME = "routeName"
         /** 자동 추적인데 이만큼 지나도 출발(첫 위치 확인)이 없으면 끔 */
         private const val AUTO_NO_MOVE_MS = 40 * 60_000L
         /** 자동 추적이 계획 도착보다 이만큼 지나도 안 끝나면 끔 */
@@ -610,13 +616,14 @@ class TrackingService : Service() {
 
         /** [auto] = 🛰 자동 추적으로 시작 (출발 기록 안 남김, 움직임이 없으면 알아서 끔) */
         /** [favId] = 저장 경로(도착하면 AI 예측 학습 기록), [applied] = 그날 예측으로 앞당긴 분 */
-        fun start(context: Context, plan: Plan, auto: Boolean = false, favId: Long? = null, applied: Int = 0) {
+        fun start(context: Context, plan: Plan, auto: Boolean = false, favId: Long? = null, applied: Int = 0, name: String = "") {
             val intent = Intent(context, TrackingService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PLAN, plan.toJson().toString())
                 .putExtra(EXTRA_AUTO, auto)
                 .putExtra(EXTRA_FAV, favId ?: -1L)
                 .putExtra(EXTRA_APPLIED, applied)
+                .putExtra(EXTRA_NAME, name)
             ContextCompat.startForegroundService(context, intent)
         }
 
