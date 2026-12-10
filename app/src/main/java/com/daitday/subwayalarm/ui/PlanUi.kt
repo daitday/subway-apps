@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,6 +63,7 @@ fun PlanLegList(
 ) {
     val legs = vm.editingPlan.legs
     var editingWalk by remember { mutableStateOf<PlanLeg.Walk?>(null) }
+    var editingWait by remember { mutableStateOf<PlanLeg?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (legs.isEmpty()) {
@@ -109,6 +111,7 @@ fun PlanLegList(
                                 if (r == null) "경로 없음" else "${r.firstDirection().name} 방향 · ${r.stationCount}역 · 환승 ${r.transfers}회",
                                 fontSize = 13.sp, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
+                            WaitChip(vm, leg, editable) { editingWait = leg }
                         }
                     }
                     is PlanLeg.Bus -> {
@@ -117,6 +120,7 @@ fun PlanLegList(
                         Column(Modifier.weight(1f)) {
                             Text("${leg.leg.board.name} → ${leg.leg.alight.name}", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${leg.leg.stops.size - 1}정류장", fontSize = 13.sp, color = AppColors.TextSecondary)
+                            WaitChip(vm, leg, editable) { editingWait = leg }
                         }
                     }
                 }
@@ -146,6 +150,16 @@ fun PlanLegList(
             }
         }
         vm.built.problems.forEach { Text("⚠ $it", color = Color(0xFFFF8A80), fontSize = 13.sp) }
+    }
+
+    editingWait?.let { leg ->
+        val key = vm.waitKeyOf(leg)
+        if (key != null) WaitDialog(
+            isBus = leg is PlanLeg.Bus,
+            current = vm.legMinutes[key],
+            onSave = { m -> vm.setLegMinutes(key, m); editingWait = null },
+            onDismiss = { editingWait = null },
+        ) else editingWait = null
     }
 
     editingWalk?.let { w ->
@@ -260,12 +274,12 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         Text("⏰ 시간 계획", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !byArrival, onClick = { vm.setPlanMode(false) }, label = { Text("나가는 시각 기준") })
-            FilterChip(selected = byArrival, onClick = { vm.setPlanMode(true) }, label = { Text("도착 목표 기준") })
+            FilterChip(selected = byArrival, onClick = { vm.setPlanMode(true) }, label = { Text("약속 시각 기준") })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = { picking = true }) {
                 Text(
-                    if (byArrival) "도착 목표 ${hhmm(LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong()))}"
+                    if (byArrival) "📍 약속 ${hhmm(LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong()))}"
                     else if (baseMinute < 0) "출발: 지금 (${hhmm(now)})" else "출발 ${hhmm(start)}",
                     fontSize = 16.sp,
                 )
@@ -300,9 +314,14 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 Text("🏠 ${hhmm(start)}에 집에서 나가기", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 if (prep > 0) Text("⏰ ${hhmm(start.minusMinutes(prep.toLong()))}에 일어나기 (준비 ${prep}분)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 val left = java.time.Duration.between(now, start).toMinutes()
+                val place = com.daitday.subwayalarm.data.Place.of(vm.planPlace)
                 Text(
-                    "🏁 ${hhmm(arrive)} 도착 (여유 ${buffer}분) · 총 ${formatDuration(total)}" + if (left in 0..720) " · 지금부터 ${left}분 뒤" else "",
-                    fontSize = 14.sp, color = AppColors.TextSecondary,
+                    "🎯 ${hhmm(arrive)} 도착 목표" + (if (buffer > 0) " (약속 ${buffer}분 전" + (place?.let { " · ${it.emoji} ${it.name}" } ?: "") + ")" else ""),
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8BD17C),
+                )
+                Text(
+                    "총 ${formatDuration(total)}" + if (left in 0..720) " · 지금부터 ${left}분 뒤 출발" else "",
+                    fontSize = 13.sp, color = AppColors.TextSecondary,
                 )
             } else {
                 Text("🏁 ${hhmm(arrive)} 도착 예정", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -379,20 +398,14 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f))
         Row {
             Text(hhmm(arrive), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
-            Text("🏁 도착", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(if (byArrival) "🎯 도착 목표" else "🏁 도착", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         if (byArrival) {
             Row {
                 Text(hhmm(arrive.plusMinutes(buffer.toLong())), fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(50.dp))
-                Text("📍 약속 시각 (여유 ${buffer}분)", fontSize = 14.sp, color = AppColors.TextSecondary)
+                Text("📍 약속 시각 (${buffer}분 일찍 도착)", fontSize = 14.sp, color = AppColors.TextSecondary)
             }
-            // 여유 시간도 이 경로의 시간 계획에 속함 (알람은 여기 값을 그대로 씀)
-            Text("🛟 여유 시간 (약속보다 일찍 도착)", fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0, 5, 10, 15, 20).forEach { m ->
-                    FilterChip(selected = buffer == m, onClick = { vm.setBuffer(m) }, label = { Text(if (m == 0) "없음" else "${m}분") })
-                }
-            }
+            PlaceSection(vm, buffer)
 
             // 알람·아침 준비·여유 시간은 전용 '알람' 화면에서 설정
             Row(
@@ -522,4 +535,109 @@ internal fun BoardSourceNote(l: BoardLog.Learned) {
         else -> "📋 기준표 기준 · 탑승 기록 쌓는 중 (${l.samples.coerceAtMost(3)}/3) · 추적을 켜고 다니면 실제 버스 시각을 배워요"
     }
     Text(text, fontSize = 13.sp, color = if (l.minute >= 0) AppColors.Accent else AppColors.TextSecondary)
+}
+
+
+/** 탈것 구간 아래 '⏱ 대기 3분' — 눌러서 기다리는 시간을 바로 고름 */
+@Composable
+private fun WaitChip(vm: AppViewModel, leg: PlanLeg, editable: Boolean, onClick: () -> Unit) {
+    val key = vm.waitKeyOf(leg) ?: return
+    val set = vm.legMinutes[key]
+    val def = if (leg is PlanLeg.Bus) 5 else 3
+    Text(
+        "⏱ 대기 ${set ?: def}분" + (if (set == null) " (추정)" else "") + if (editable) " ▸" else "",
+        fontSize = 13.sp, fontWeight = FontWeight.Bold,
+        color = if (set != null) AppColors.Accent else AppColors.Lavender,
+        modifier = Modifier
+            .padding(top = 2.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = editable, onClick = onClick)
+            .padding(vertical = 2.dp, horizontal = 2.dp),
+    )
+}
+
+/** 대기 시간 고르기: 자주 쓰는 분을 바로 누름 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun WaitDialog(isBus: Boolean, current: Int?, onSave: (Int?) -> Unit, onDismiss: () -> Unit) {
+    val def = if (isBus) 5 else 3
+    var text by remember { mutableStateOf((current ?: def).toString()) }
+    val minutes = text.toIntOrNull()?.takeIf { it in 0..60 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (isBus) "🚌 버스 기다리는 시간" else "🚇 지하철 기다리는 시간") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (isBus) "정류장에 도착해서 버스를 탈 때까지 보통 몇 분 기다리나요? (배차 간격의 절반쯤이 평균이에요)"
+                    else "승강장에 내려가서 열차를 탈 때까지 몇 분 잡을까요? (출근 시간대 보통 2~5분, 배차가 긴 노선은 더)",
+                    fontSize = 13.sp, color = AppColors.TextSecondary,
+                )
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0, 1, 2, 3, 5, 7, 10, 15).forEach { m ->
+                        FilterChip(selected = minutes == m, onClick = { text = m.toString() }, label = { Text(if (m == 0) "바로" else "${m}분") })
+                    }
+                }
+                OutlinedTextField(
+                    value = text, onValueChange = { v -> text = v.filter { it.isDigit() }.take(2) },
+                    label = { Text("직접 입력") }, singleLine = true, suffix = { Text("분") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(minutes) }, enabled = minutes != null) { Text("확인") } },
+        dismissButton = {
+            Row {
+                if (current != null) TextButton(onClick = { onSave(null) }) { Text("추정값(${def}분)") }
+                TextButton(onClick = onDismiss) { Text("취소") }
+            }
+        },
+    )
+}
+
+
+/**
+ * 📍 어디 가세요? 장소 종류를 고르면 '약속 몇 분 전 도착'을 권하고(장소 권장 + 경로 지연 대비),
+ * 도착 목표를 앞당겨 집 나설 시각·기상 알람까지 모두 당겨요.
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PlaceSection(vm: AppViewModel, buffer: Int) {
+    val place = com.daitday.subwayalarm.data.Place.of(vm.planPlace)
+    Text("📍 어디 가세요? (지각하면 안 되는 정도에 맞춰 일찍 도착)", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        com.daitday.subwayalarm.data.Place.types.forEach { t ->
+            FilterChip(selected = vm.planPlace == t.key, onClick = { vm.setPlace(t.key) }, label = { Text("${t.emoji} ${t.name}") })
+        }
+    }
+    if (place != null) {
+        val risk = com.daitday.subwayalarm.data.Place.delayRisk(vm.plan)
+        val rec = place.early + risk
+        Column(
+            Modifier.fillMaxWidth().background(AppColors.Background, RoundedCornerShape(14.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("${place.emoji} ${place.name} · 약속 ${place.early}분 전 도착 권장", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(place.why, fontSize = 13.sp, color = AppColors.TextSecondary)
+            if (risk > 0) Text(
+                "🚦 이 경로는 ${com.daitday.subwayalarm.data.Place.riskText(vm.plan)}이 있어 놓치거나 막힐 때를 대비해 ${risk}분 더 → 권장 ${rec}분",
+                fontSize = 13.sp, color = AppColors.TextSecondary,
+            )
+            if (buffer != rec) TextButton(onClick = { vm.setBuffer(rec) }) { Text("권장 ${rec}분으로 맞추기", color = AppColors.Accent) }
+            else Text("✅ 권장대로 맞춰져 있어요 · 기상·출발 알람도 이 기준", fontSize = 13.sp, color = Color(0xFF8BD17C))
+        }
+    }
+    // 직접 조절
+    Text("🛟 약속보다 몇 분 일찍 도착할까요?", fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 4.dp))
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        (listOf(0, 5, 10, 15, 20, 30) + listOfNotNull(vm.recommendedBuffer, buffer)).distinct().sorted().forEach { m ->
+            FilterChip(
+                selected = buffer == m, onClick = { vm.setBuffer(m) },
+                label = { Text((if (m == 0) "딱 맞게" else "${m}분") + if (m == vm.recommendedBuffer) " (권장)" else "") },
+            )
+        }
+    }
 }

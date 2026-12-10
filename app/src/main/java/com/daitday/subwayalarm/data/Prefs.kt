@@ -108,6 +108,11 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putInt("planMinute", v).apply()
 
     /** 도착 목표 기준 계획에서 미리 도착할 여유 시간(분) */
+    /** 지금 내 경로의 장소 종류 ([Place.types]의 key, 없으면 null) */
+    var planPlace: String?
+        get() = sp.getString("planPlace", null)
+        set(v) = sp.edit().putString("planPlace", v).apply()
+
     var bufferMinutes: Int
         get() = sp.getInt("bufferMin", 5)
         set(v) = sp.edit().putInt("bufferMin", v).apply()

@@ -142,7 +142,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             now, clean, "", "", plan = d, starred = saved?.starred ?: false, savedAt = now,
             // 역순(돌아오는 길)은 약속 시각이 다르니 비움, 그 밖엔 지금 약속 시각 유지
             targetMinute = if (draftIsReverse) null else (saved?.targetMinute ?: if (planByArrival && planMinute >= 0) planMinute else null),
-            bufferMin = saved?.bufferMin ?: bufferMinutes,
+            bufferMin = saved?.bufferMin ?: bufferMinutes, place = if (draftIsReverse) null else (saved?.place ?: planPlace),
         )
         saveFavorite(fav)
         draft = null
@@ -527,12 +527,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     fun setBuffer(min: Int) { bufferMinutes = min; prefs.bufferMinutes = min; syncTimeToSavedRoute(); rescheduleDeparture() }
 
+    /** 장소 종류: 어디 가는지 (회사·면접…) */
+    var planPlace by mutableStateOf(prefs.planPlace)
+        private set
+
+    /** 장소를 고르면 권장 여유(장소 권장 + 지연 대비)로 도착 목표를 앞당김. 같은 걸 다시 누르면 해제 */
+    fun setPlace(key: String?) {
+        val k = if (key == planPlace) null else key
+        planPlace = k; prefs.planPlace = k
+        val t = com.daitday.subwayalarm.data.Place.of(k)
+        if (t != null) {
+            val rec = com.daitday.subwayalarm.data.Place.recommended(t, plan)
+            bufferMinutes = rec; prefs.bufferMinutes = rec
+            message = "${t.emoji} ${t.name}: 약속 ${rec}분 전 도착으로 맞췄어요 · 알람·집 나설 시각도 함께 앞당겼어요"
+        }
+        syncTimeToSavedRoute(); rescheduleDeparture()
+    }
+
+    /** 지금 경로·장소 기준 권장 여유 (장소를 안 골랐으면 null) */
+    val recommendedBuffer: Int? get() = com.daitday.subwayalarm.data.Place.of(planPlace)?.let { com.daitday.subwayalarm.data.Place.recommended(it, plan) }
+
     /** 지금 내 경로가 저장된 경로와 같으면, 시간 계획의 약속 시각·여유를 그 저장 경로에도 반영 */
     private fun syncTimeToSavedRoute() {
         if (!planByArrival || planMinute < 0) return
         val fav = favoriteForCurrent() ?: return
-        if (fav.targetMinute == planMinute && fav.bufferMin == bufferMinutes) return
-        val updated = fav.copy(targetMinute = planMinute, bufferMin = bufferMinutes)
+        if (fav.targetMinute == planMinute && fav.bufferMin == bufferMinutes && fav.place == planPlace) return
+        val updated = fav.copy(targetMinute = planMinute, bufferMin = bufferMinutes, place = planPlace)
         favorites = favorites.map { if (it.id == fav.id) updated else it }
         prefs.saveFavorites(favorites)
     }
@@ -615,6 +635,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun bufferFor(a: com.daitday.subwayalarm.data.AlarmItem): Int = favFor(a)?.bufferMin ?: bufferMinutes
+
+    /** 알람 경로의 장소 종류 (저장 경로면 그 경로 것, 지금 내 경로면 시간 계획의 것) */
+    fun placeFor(a: com.daitday.subwayalarm.data.AlarmItem): com.daitday.subwayalarm.data.Place.Type? =
+        com.daitday.subwayalarm.data.Place.of(favFor(a)?.place ?: if (a.favoriteId == null) planPlace else null)
 
     /**
      * 알람 시각은 모두 경로에서 계산: 약속 시각·여유(경로) → 이동 → 첫 탑승 → 집 나서기 → 아침 준비 → 기상
@@ -735,6 +759,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         planByArrival = prefs.planByArrival
         planMinute = prefs.planMinuteOfDay
         bufferMinutes = prefs.bufferMinutes
+        planPlace = prefs.planPlace
     }
 
     fun refreshAlarms() { alarms = prefs.alarms }
@@ -884,6 +909,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** [minutes]가 null이면 추정값으로 되돌림 */
+    /** 탈것(지하철·버스) 구간의 대기 시간 키 */
+    fun waitKeyOf(leg: PlanLeg): String? = when (leg) {
+        is PlanLeg.Subway -> "wait:subway:${leg.from}|${leg.to}"
+        is PlanLeg.Bus -> "wait:${com.daitday.subwayalarm.data.Journey.busLine(leg.leg).id}:${leg.leg.board.name}|${leg.leg.alight.name}"
+        else -> null
+    }
+
     fun setLegMinutes(key: String, minutes: Int?) {
         legMinutes = if (minutes == null) legMinutes - key else legMinutes + (key to minutes)
         prefs.saveLegMinutes(legMinutes)
@@ -972,7 +1004,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return Favorite(
             now, "", "", "", plan = plan, starred = starred, savedAt = now,
             targetMinute = if (planByArrival && planMinute >= 0) planMinute else null,
-            bufferMin = bufferMinutes,
+            bufferMin = bufferMinutes, place = planPlace,
         )
     }
 
@@ -1022,6 +1054,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             planMinute = t; prefs.planMinuteOfDay = t
         }
         fav.bufferMin?.let { bufferMinutes = it; prefs.bufferMinutes = it }
+        planPlace = fav.place; prefs.planPlace = fav.place
         return journey != null
     }
 

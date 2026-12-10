@@ -148,19 +148,22 @@ fun MainScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("🗺 내 경로", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                if (journey != null) {
-                    Spacer(Modifier.width(8.dp))
+                // 저장된 경로를 보고 있으면 이름도: "🗺 내 경로 (출근)"
+                val shownName = vm.favoriteForCurrent()?.title
+                Column(Modifier.weight(1f)) {
                     Text(
+                        "🗺 내 경로" + (shownName?.let { " ($it)" } ?: ""),
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (journey != null) Text(
                         buildString {
                             append("환승 ${journey.transfers}회")
                             if (journey.subwayHops > 0) append(" · ${journey.subwayHops}역")
                             if (journey.busHops > 0) append(" · 버스 ${journey.busHops}")
                         },
                         fontSize = 13.sp, color = AppColors.TextSecondary, maxLines = 1,
-                        modifier = Modifier.weight(1f),
                     )
-                } else Spacer(Modifier.weight(1f))
+                }
                 if (vm.plan.legs.isNotEmpty() && vm.draft == null) {
                     val saved = vm.favoriteForCurrent()
                     // 💾 저장: 처음이면 저장, 이미 저장됐으면 이름·알림 편집
@@ -589,7 +592,7 @@ private fun ScheduleLine(t: TrackingSnapshot) {
     if (eta != null && plan != null) {
         fun hm(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%02d:%02d".format(it.hour, it.minute) }
         val left = ((eta - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0)
-        Text("도착 예정 ${hm(eta)} · 계획 ${hm(plan)} (고정) · 남은 시간 ${left}분", fontSize = 13.sp, color = AppColors.TextSecondary)
+        Text("도착 예정 ${hm(eta)} · 🎯 목표 ${hm(plan)} · 남은 시간 ${left}분", fontSize = 13.sp, color = AppColors.TextSecondary)
     }
 }
 

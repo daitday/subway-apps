@@ -336,14 +336,18 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                                 )
                             }
                         }
-                        CalcRow("🏁", "도착 (여유 ${calc.bufferMin}분)", calc.targetMinute - calc.bufferMin, small = true)
+                        val place = vm.placeFor(draft)
+                        CalcRow(
+                            "🎯", "도착 목표 (약속 ${calc.bufferMin}분 전" + (place?.let { " · ${it.emoji} ${it.name}" } ?: "") + ")",
+                            Math.floorMod(calc.targetMinute - calc.bufferMin, 24 * 60), strong = true,
+                        )
                         CalcRow("📍", "약속", calc.targetMinute, small = true)
                     }
                     OutlinedButton(
                         onClick = { if (changed) confirmDiscard = true else vm.openRouteTimePlan(draft) },
                         modifier = Modifier.fillMaxWidth(),
                         border = BorderStroke(1.dp, AppColors.Outline),
-                    ) { Text(if (calc.hasTarget) "약속 시각·여유 바꾸기 (경로 시간 계획) ▸" else "경로 시간 계획에서 약속 시각 정하기 ▸", color = AppColors.Lavender) }
+                    ) { Text(if (calc.hasTarget) "약속 시각·장소(몇 분 일찍) 바꾸기 ▸" else "경로 시간 계획에서 약속 시각 정하기 ▸", color = AppColors.Lavender) }
                 }
 
                 // ③ 반복
