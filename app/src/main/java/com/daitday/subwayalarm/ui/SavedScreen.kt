@@ -94,7 +94,7 @@ fun SavedScreen(
                             onStart = { onStart(fav) },
                             onToggleStar = { vm.toggleStar(fav) },
                             onEdit = { onEdit(fav) },
-                            onReverse = { vm.saveReverseOf(fav) },
+                            onReverse = { vm.requestReverse(fav, fromEditing = false) },
                             onDelete = { confirmDelete = fav },
                         )
                     }

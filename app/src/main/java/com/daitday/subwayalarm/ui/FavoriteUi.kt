@@ -111,7 +111,7 @@ fun FavoritesSection(
 fun FavoriteDialog(
     initial: Favorite,
     isNew: Boolean,
-    onSave: (Favorite, alsoReverse: Boolean) -> Unit,
+    onSave: (Favorite, reverseName: String?) -> Unit,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -119,6 +119,7 @@ fun FavoriteDialog(
     var name by remember { mutableStateOf(initial.name) }
     var starred by remember { mutableStateOf(initial.starred) }
     var alsoReverse by remember { mutableStateOf(false) }
+    var reverseName by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -141,21 +142,80 @@ fun FavoriteDialog(
                     Text("↩", fontSize = 18.sp, modifier = Modifier.width(28.dp))
                     Column(Modifier.weight(1f)) {
                         Text("돌아오는 길(역순)도 저장")
-                        Text("예: '출근' → '출근 (돌아오는 길)'", fontSize = 12.sp, color = AppColors.TextSecondary)
+                        Text("반대 방향 경로를 따로 하나 더 저장해요", fontSize = 12.sp, color = AppColors.TextSecondary)
                     }
-                    Switch(checked = alsoReverse, onCheckedChange = { alsoReverse = it })
+                    Switch(checked = alsoReverse, onCheckedChange = {
+                        alsoReverse = it
+                        if (it && reverseName.isBlank() && name.isNotBlank()) reverseName = "${name.trim()} (돌아오는 길)".take(20)
+                    })
                 }
+                if (isNew && alsoReverse) OutlinedTextField(
+                    value = reverseName, onValueChange = { reverseName = it.take(20) },
+                    label = { Text("돌아오는 길 이름 (예: 퇴근)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text("⏰ 알람은 메인 화면 [⏰ 알람]에서 이 경로를 골라 만들어요. 시각은 경로의 약속 시각으로 자동 계산돼요.", fontSize = 12.sp, color = AppColors.TextSecondary)
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                onSave(initial.copy(name = name.trim(), reminder = false, starred = starred), isNew && alsoReverse)
+                onSave(initial.copy(name = name.trim(), reminder = false, starred = starred), if (isNew && alsoReverse) reverseName.trim() else null)
             }) { Text("저장") }
         },
         dismissButton = {
             Row {
                 if (!isNew) TextButton(onClick = onDelete) { Text("삭제", color = Color(0xFFFF8A80)) }
+                TextButton(onClick = onDismiss) { Text("취소") }
+            }
+        },
+    )
+}
+
+
+/**
+ * ↩ 역순 경로: 저장할지 묻고, 저장하면 이름을 받아서 저장.
+ * ⇅(내 경로)에서 왔으면 [저장 안 함]은 뒤집기만 하고(적용 전), 저장 목록에서 왔으면 취소.
+ */
+@Composable
+fun ReverseSaveDialog(
+    ask: AppViewModel.ReverseAsk,
+    onSave: (name: String) -> Unit,
+    onSkip: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf(ask.suggestedName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("↩ 역순 경로를 저장할까요?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    ask.plan.legs.joinToString(" → ") {
+                        when (it) {
+                            is com.daitday.subwayalarm.data.PlanLeg.Walk -> "🚶${it.minutes}분"
+                            is com.daitday.subwayalarm.data.PlanLeg.Bus -> "🚌${it.leg.routeName} ${it.leg.board.name}→${it.leg.alight.name}"
+                            is com.daitday.subwayalarm.data.PlanLeg.Subway -> "🚇${it.from}→${it.to}"
+                        }
+                    },
+                    fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                )
+                ask.note?.let { Text(it, fontSize = 13.sp, color = AppColors.TextSecondary) }
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(20) },
+                    label = { Text("이름 (예: 퇴근, 집에 가는 길)") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (ask.fromEditing) "저장하면 내 경로도 이 역순 경로로 바뀌어요. 약속 시각은 저장한 뒤 정하면 돼요."
+                    else "저장 목록에 새 경로로 추가돼요. 약속 시각은 불러와서 정하면 돼요.",
+                    fontSize = 12.sp, color = AppColors.TextSecondary,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(name) }) { Text("저장") } },
+        dismissButton = {
+            Row {
+                if (ask.fromEditing) TextButton(onClick = onSkip) { Text("뒤집기만") }
                 TextButton(onClick = onDismiss) { Text("취소") }
             }
         },

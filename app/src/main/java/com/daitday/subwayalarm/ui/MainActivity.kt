@@ -299,13 +299,21 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
     if (showRecent) RecentDialog(vm) { showRecent = false }
     if (showSettings) SettingsDialog(vm) { showSettings = false }
     if (showInfo) InfoDialog(vm.data) { showInfo = false }
+    vm.reverseAsk?.let { ask ->
+        ReverseSaveDialog(
+            ask = ask,
+            onSave = { name -> vm.confirmReverse(save = true, name = name) },
+            onSkip = { vm.confirmReverse(save = false, name = "") },
+            onDismiss = { vm.cancelReverse() },
+        )
+    }
     editingFavorite?.let { (fav, isNew) ->
         FavoriteDialog(
             initial = fav,
             isNew = isNew,
-            onSave = { saved, alsoReverse ->
+            onSave = { saved, reverseName ->
                 vm.saveFavorite(saved)
-                if (alsoReverse) vm.saveReverseOf(saved)
+                if (reverseName != null) vm.saveReverseOf(saved, reverseName)
                 editingFavorite = null
                 if (saved.reminder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Notifications.canPost(context)) {
                     notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)

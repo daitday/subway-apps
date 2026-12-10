@@ -144,14 +144,66 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         editLegs(editingPlan.legs.map { if (it.id == id) PlanLeg.Walk(id, label, minutes) else it })
 
     /** 출발·도착을 뒤집음 (퇴근길). 버스 구간은 반대 방향 정류장이 달라서 지웁니다. */
-    /** 지금 경로를 반대 방향으로 (편집 중인 경로에 적용 → [적용]으로 확정) */
-    fun reversePlan() {
-        val src = editingPlan
+    /** ⇅ 방향 바꾸기: 역순 경로를 만들고, 저장할지(이름과 함께) 물어봄 */
+    fun reversePlan() = requestReverse(null, fromEditing = true)
+
+    /** 역순 경로 저장 확인 창 정보 */
+    data class ReverseAsk(
+        val source: Favorite?,
+        val plan: Plan,
+        val dropped: Int,
+        val fromEditing: Boolean,
+        val suggestedName: String,
+        val note: String?,
+    )
+    var reverseAsk by mutableStateOf<ReverseAsk?>(null)
+        private set
+
+    /** 역순 경로를 만들어 확인 창을 띄움. [fav] = 저장 목록에서 고른 경로, null이면 지금 내 경로 */
+    fun requestReverse(fav: Favorite?, fromEditing: Boolean) {
+        val src = if (fromEditing) editingPlan else (fav ?: return).effectivePlan()
+        if (src.legs.isEmpty()) return
+        val base = (fav ?: favoriteForCurrent())
         viewModelScope.launch {
             val (rp, dropped) = reversed(src)
-            editLegs(rp.legs)
-            message = reverseMessage(src, dropped, "방향을 바꿨어요")
+            if (rp.legs.isEmpty()) { message = "역순으로 만들 구간이 없어요"; return@launch }
+            val name = base?.name?.trim().orEmpty()
+            reverseAsk = ReverseAsk(
+                base, rp, dropped, fromEditing,
+                if (name.isEmpty()) "" else "$name (돌아오는 길)".take(20),
+                reverseNote(src, dropped),
+            )
         }
+    }
+
+    fun cancelReverse() { reverseAsk = null }
+
+    /** 확인 창 결과: [save]면 [name]으로 저장 (⇅에서 왔으면 내 경로도 역순으로), 아니면 ⇅는 뒤집기만 */
+    fun confirmReverse(save: Boolean, name: String) {
+        val a = reverseAsk ?: return
+        reverseAsk = null
+        if (!save) {
+            if (a.fromEditing) {
+                editLegs(a.plan.legs)
+                message = "방향을 바꿨어요 (저장 안 함) · [적용]을 눌러야 시간·알람에 반영돼요"
+            }
+            return
+        }
+        favorites.find { it.effectivePlan().signature() == a.plan.signature() }?.let { same ->
+            if (a.fromEditing) applyFavorite(same)
+            message = "이 역순 경로는 이미 '${same.title}'(으)로 저장돼 있어요" + if (a.fromEditing) " · 불러왔어요" else ""
+            return
+        }
+        val now = System.currentTimeMillis()
+        val fav = Favorite(
+            now, name.trim().take(20), "", "",
+            plan = a.plan, starred = a.source?.starred ?: false, savedAt = now,
+            targetMinute = null, bufferMin = a.source?.bufferMin ?: bufferMinutes,
+        )
+        saveFavorite(fav)
+        if (a.fromEditing) applyFavorite(fav)
+        message = "↩ '${fav.title}' 저장했어요" + (if (a.fromEditing) " · 내 경로도 이 경로로 바꿨어요" else "") +
+            " · 약속 시각은 불러와서 정해 주세요"
     }
 
     /**
@@ -184,36 +236,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else -> label
     }
 
-    private fun reverseMessage(src: Plan, dropped: Int, done: String): String = when {
-        dropped == 0 && src.legs.any { it is PlanLeg.Bus } -> "$done. 버스는 같은 노선의 반대 방향 정류장으로 바꿨어요"
-        dropped == 0 -> done
-        busKeys.isEmpty -> "$done. 버스 인증키가 없어서 버스 구간 ${dropped}개는 뺐어요. 반대 방향 버스를 다시 추가해 주세요"
-        else -> "$done. 반대 방향 정류장을 못 찾은 버스 구간 ${dropped}개는 뺐어요. 다시 추가해 주세요"
+    /** 버스 구간을 어떻게 뒤집었는지 안내 (없으면 null) */
+    private fun reverseNote(src: Plan, dropped: Int): String? = when {
+        dropped == 0 && src.legs.any { it is PlanLeg.Bus } -> "버스는 같은 노선의 반대 방향(길 건너편) 정류장으로 바꿨어요"
+        dropped == 0 -> null
+        busKeys.isEmpty -> "버스 인증키가 없어서 버스 구간 ${dropped}개는 뺐어요. 저장한 뒤 반대 방향 버스를 다시 추가해 주세요"
+        else -> "반대 방향 정류장을 못 찾은 버스 구간 ${dropped}개는 뺐어요. 저장한 뒤 다시 추가해 주세요"
     }
 
-    /**
-     * 역순 경로를 새로 저장 (예: '출근' → '출근 (돌아오는 길)').
-     * [fav]가 null이면 지금 내 경로의 역순. 약속 시각은 비워 두니 불러와서 정하면 돼요.
-     */
-    fun saveReverseOf(fav: Favorite?) {
-        val src = fav?.effectivePlan() ?: plan
+    /** 경로 저장 창에서 '돌아오는 길도 저장'을 켰을 때: [name]으로 역순 경로도 저장 */
+    fun saveReverseOf(fav: Favorite, name: String) {
+        val src = fav.effectivePlan()
         if (src.legs.isEmpty()) return
         viewModelScope.launch {
             val (rp, dropped) = reversed(src)
             if (rp.legs.isEmpty()) { message = "역순으로 만들 구간이 없어요"; return@launch }
-            favorites.find { it.effectivePlan().signature() == rp.signature() }?.let {
-                message = "역순 경로는 이미 '${it.title}'(으)로 저장돼 있어요"; return@launch
-            }
-            val now = System.currentTimeMillis()
-            val base = fav?.name?.trim().orEmpty()
-            saveFavorite(
-                Favorite(
-                    now, if (base.isEmpty()) "" else "$base (돌아오는 길)".take(20), "", "",
-                    plan = rp, starred = fav?.starred ?: false, savedAt = now,
-                    targetMinute = null, bufferMin = fav?.bufferMin ?: bufferMinutes,
-                )
+            if (favorites.any { it.effectivePlan().signature() == rp.signature() }) { message = "역순 경로는 이미 저장돼 있어요"; return@launch }
+            val now = System.currentTimeMillis() + 1
+            val r = Favorite(
+                now, name.trim().take(20), "", "", plan = rp, starred = fav.starred, savedAt = now,
+                targetMinute = null, bufferMin = fav.bufferMin ?: bufferMinutes,
             )
-            message = reverseMessage(src, dropped, "↩ 역순 경로를 저장했어요")
+            saveFavorite(r)
+            message = "↩ '${r.title}'도 저장했어요" + (reverseNote(src, dropped)?.let { " · $it" } ?: "")
         }
     }
 
