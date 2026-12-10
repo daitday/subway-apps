@@ -61,7 +61,7 @@ object AutoTrack {
         for (raw in prefs.autoTrack) {
             if (!raw.enabled) continue
             val a = AlarmItem.withLearning(context, raw)
-            val at = nextStart(a) ?: continue
+            val at = nextStart(a)?.let { st -> st.minusMinutes(DepartureAlarm.predictFor(context, prefs, a, st.toLocalDate()).toLong()) } ?: continue
             val ms = maxOf(at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), System.currentTimeMillis() + 3_000)
             val pi = pending(context, raw.favoriteId ?: continue, PendingIntent.FLAG_UPDATE_CURRENT) ?: continue
             if (ReminderScheduler.canExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
@@ -95,7 +95,12 @@ object AutoTrack {
         prefs.planPrep = fav.prep
         prefs.planPlace = fav.place
         prefs.planRev = prefs.planRev + 1
-        val started = hasBackgroundLocation(context) && runCatching { TrackingService.start(context, plan, auto = true) }.isSuccess
+        val started = hasBackgroundLocation(context) && runCatching {
+            TrackingService.start(
+                context, plan, auto = true, favId = fav.id,
+                applied = com.daitday.subwayalarm.data.Predictor.predict(context, fav.id, java.time.LocalDate.now(), DepartureAlarm.weatherKindFor(prefs, fav.id, java.time.LocalDate.now()))?.minutes ?: 0,
+            )
+        }.isSuccess
         if (!started) {
             notify(
                 context, fav.id, "🛰 '${fav.title}' 추적을 시작할 시간이에요",

@@ -135,7 +135,9 @@ object DepartureAlarm {
             // 최근 탑승 기록을 매번 새로 반영 (어제 탄 기록이 오늘 밤 예약에 바로 반영)
             val a = AlarmItem.withLearning(context, raw)
             if (!a.enabled || !a.hasTarget || (!a.wakeOn && !a.departOn)) continue
-            val leave = nextLeave(a, now) ?: continue
+            val baseLeave = nextLeave(a, now) ?: continue
+            // 🤖 AI 예측: 이 경로·요일·날씨라면 평소보다 몇 분 일찍 나서야 하는지 (기록 3번부터)
+            val leave = baseLeave.minusMinutes(predictFor(context, prefs, a, baseLeave.toLocalDate()).toLong())
             val leaveMs = leave.atZone(zone).toInstant().toEpochMilli()
             // 이 알람의 준비 항목(씻기·식사…) + 그날 비·눈이면 날씨 항목만큼 더 일찍
             val routine = prepFor(prefs, a).take(MAX_STEPS)
@@ -194,6 +196,18 @@ object DepartureAlarm {
         schedule(context)
     }
 
+    /** 그 날짜의 날씨 확인 결과 종류 ("" / rain / snow): 같은 경로 알람의 날씨 확인 결과에서 */
+    fun weatherKindFor(prefs: Prefs, favId: Long, date: java.time.LocalDate): String =
+        prefs.alarms.filter { it.favoriteId == favId }.mapNotNull { prefs.weatherFor(it.id) }
+            .firstOrNull { it.day == date.toEpochDay() }?.kind.orEmpty()
+
+    /** 🤖 그날 앞당길 분 (예측을 껐거나 기록이 부족하면 0) */
+    fun predictFor(context: Context, prefs: Prefs, a: AlarmItem, date: java.time.LocalDate): Int {
+        val fav = a.favoriteId ?: return 0
+        if (!com.daitday.subwayalarm.data.Predictor.enabled(context)) return 0
+        return com.daitday.subwayalarm.data.Predictor.predict(context, fav, date, weatherKindFor(prefs, fav, date))?.minutes ?: 0
+    }
+
     /** 알람의 평소 준비 항목 (날씨 항목 빼고, 아침 기록 비율 적용) */
     fun prepFor(prefs: Prefs, a: AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> = prefs.effectivePrep(
         a.prep ?: a.favoriteId?.let { id -> prefs.favorites().firstOrNull { it.id == id } }?.let { prefs.routePrepOf(it) } ?: prefs.currentPlanPrep()
@@ -221,8 +235,13 @@ object DepartureAlarm {
         val routine = prepFor(prefs, a)
         val label = a.name.ifBlank { "약속" }
         val weather = prefs.weatherFor(a.id)?.takeIf { it.day == leaveZ.toLocalDate().toEpochDay() && it.extraMin > 0 }
+        val ai = a.favoriteId?.takeIf { com.daitday.subwayalarm.data.Predictor.enabled(context) }?.let { f ->
+            com.daitday.subwayalarm.data.Predictor.predict(context, f, leaveZ.toLocalDate(), weatherKindFor(prefs, f, leaveZ.toLocalDate()))
+        }?.takeIf { it.minutes > 0 }
+        val aiNote = ai?.let { "🤖 오늘은 ${it.minutes}분 일찍 (${it.reasons.drop(1).ifEmpty { it.reasons }.joinToString(" · ")}) · " } ?: ""
         val (title, text) = when {
             stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
+                append(aiNote)
                 weather?.let { append("${it.note} → ${it.extraMin}분 일찍 깨웠어요 · ") }
                 if (a.firstRide.isNotEmpty()) append("$boardClock ${a.firstRide} 탑승 · ")
                 append("$clock 나서기 · 🎯 $goal 도착 목표 ($target $label)")
@@ -233,7 +252,7 @@ object DepartureAlarm {
                 "다음: ${item?.emoji ?: ""} ${item?.label ?: "준비"}" to "${item?.minutes ?: 0}분 · $clock 에 나서야 해요"
             }
             stage == STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나서야 🎯 $goal 에 도착해요 · 신발 신을 시간!$lateNote"
-            else -> "지금 나서세요!" to (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표 ($target $label)$lateNote · 눌러서 추적 시작"
+            else -> "지금 나서세요!" to aiNote + (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표 ($target $label)$lateNote · 눌러서 추적 시작"
         }
         ReminderScheduler.createChannel(context)
         val nid = code(alarmId, stage)

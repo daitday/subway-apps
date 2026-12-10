@@ -49,6 +49,7 @@ import com.daitday.subwayalarm.data.Journey
 import com.daitday.subwayalarm.data.PlanLeg
 import com.daitday.subwayalarm.data.TimeItem
 import com.daitday.subwayalarm.data.BoardLog
+import com.daitday.subwayalarm.data.Predictor
 import com.daitday.subwayalarm.data.formatDuration
 import java.time.LocalTime
 
@@ -359,6 +360,8 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
 
         // 언제부터 나설 수 있는지 (퇴근·수업 끝): 나서야 할 시각보다 늦으면 경고와 해결책
         if (byArrival) ReadySection(vm, startNeed, arriveGoal, buffer)
+        // 🤖 AI 예측: 이 경로·요일·날씨면 오늘 몇 분 일찍 나서야 하는지
+        if (byArrival && vm.favoriteForCurrent() != null) AiSection(vm, start, now)
 
         // 아침 준비 (약속 시각 기준일 때) — 경로마다 따로: 퇴근길엔 없음
         if (byArrival && vm.effectiveRoutine.isEmpty()) {
@@ -774,5 +777,46 @@ private fun ReadySection(vm: AppViewModel, start: LocalTime, arrive: LocalTime, 
             confirmButton = { TextButton(onClick = { vm.setReady(state.hour * 60 + state.minute); pickingReady = false }) { Text("확인") } },
             dismissButton = { TextButton(onClick = { pickingReady = false }) { Text("취소") } },
         )
+    }
+}
+
+
+/** 🤖 AI 예측 카드: 지난 이동 기록(도착 목표 대비)·요일·날씨로 오늘 앞당길 분을 예측 */
+@Composable
+private fun AiSection(vm: AppViewModel, start: LocalTime, now: LocalTime) {
+    val day = if (now.isAfter(start)) java.time.LocalDate.now().plusDays(1) else java.time.LocalDate.now()
+    val dayWord = if (day == java.time.LocalDate.now()) "오늘" else "내일"
+    val p = vm.routePrediction(day)
+    val trips = vm.routeTrips().size
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xFF2A2446), RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("🤖 AI 예측", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = vm.aiPredict, onCheckedChange = { vm.changeAiPredict(it) })
+        }
+        when {
+            p == null -> Text(
+                "학습 중 ${trips.coerceAtMost(Predictor.MIN_TRIPS)}/${Predictor.MIN_TRIPS} · 이 경로로 추적해서 도착할 때마다 🎯 목표보다 몇 분 늦었는지 배워요. 3번부터 요일·날씨까지 보고 $dayWord 몇 분 일찍 나서야 하는지 예측해요.",
+                fontSize = 13.sp, color = AppColors.TextSecondary,
+            )
+            p.minutes > 0 -> {
+                Text(
+                    "$dayWord 평소보다 ${p.minutes}분 일찍 나서세요 → 🚪 ${hhmm(start.minusMinutes(p.minutes.toLong()))}",
+                    fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFC947),
+                )
+                p.reasons.forEach { Text("· $it", fontSize = 13.sp, color = AppColors.TextSecondary) }
+                Text(
+                    if (vm.aiPredict) "기상·출발 알람도 ${p.minutes}분 앞당겨 뒀어요" else "켜면 기상·출발 알람을 ${p.minutes}분 앞당겨요",
+                    fontSize = 12.sp, color = AppColors.Lavender,
+                )
+            }
+            else -> {
+                Text("$dayWord 계획대로 나서도 늦지 않을 것 같아요 ✅", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8BD17C))
+                p.reasons.forEach { Text("· $it", fontSize = 13.sp, color = AppColors.TextSecondary) }
+            }
+        }
+        Text("휴대폰 안에서만 학습해요 (기록 ${trips}번, 최근 90일)", fontSize = 11.sp, color = AppColors.TextSecondary)
     }
 }

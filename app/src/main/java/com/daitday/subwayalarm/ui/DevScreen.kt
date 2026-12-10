@@ -301,6 +301,32 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
             }
 
+            // ---------- 🤖 AI 예측 학습 데이터 ----------
+            item {
+                DevCard("🤖 AI 예측 학습 데이터 (지금 경로)") {
+                    refresh
+                    val trips = vm.routeTrips()
+                    if (vm.favoriteForCurrent() == null) Text("저장한 경로를 불러오면 보여요", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    trips.takeLast(10).reversed().forEach { t ->
+                        Text(
+                            "${LocalDate.ofEpochDay(t.day)} ${"월화수목금토일"[t.dow - 1]} ${t.weather.ifEmpty { "맑음" }} · 출발 ${t.leaveDelay}분 · 도착 ${t.arriveDelay}분 · 앞당김 ${t.applied}",
+                            fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    vm.routePrediction(LocalDate.now())?.let { p ->
+                        Text("오늘 예측: ${p.minutes}분 (원값 ${"%.1f".format(p.raw)}) · ${p.reasons.joinToString(" / ")}", fontSize = 13.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("+ 7분 늦은 날", Modifier.weight(1f)) { vm.addFakeTrip((1..20).random(), 7); refresh++; note("가짜 기록: 7분 늦음") }
+                        DevButton("+ 비, 12분 늦음", Modifier.weight(1f)) { vm.addFakeTrip((1..20).random(), 12, "rain"); refresh++; note("가짜 기록: 비, 12분 늦음") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("+ 제시간", Modifier.weight(1f)) { vm.addFakeTrip((1..20).random(), 0); refresh++; note("가짜 기록: 제시간") }
+                        DevButton("기록 지우기", Modifier.weight(1f)) { vm.clearTrips(); refresh++; note("예측 기록 지움") }
+                    }
+                }
+            }
+
             // ---------- 7. 아침 준비 기록 ----------
             item {
                 DevCard("🤖 아침 준비 기록") {

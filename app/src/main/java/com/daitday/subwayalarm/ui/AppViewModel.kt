@@ -593,6 +593,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return l.sorted()[l.size / 2]
     }
 
+    // ---- 🤖 AI 예측 ----
+    var aiPredict by mutableStateOf(com.daitday.subwayalarm.data.Predictor.enabled(app))
+        private set
+    private var aiTick by mutableStateOf(0)
+
+    fun changeAiPredict(on: Boolean) {
+        aiPredict = on
+        com.daitday.subwayalarm.data.Predictor.setEnabled(getApplication(), on)
+        rescheduleDeparture()
+    }
+
+    /** 지금 경로(저장된 경로)의 [date] 예측. 기록이 부족하면 null */
+    fun routePrediction(date: java.time.LocalDate): com.daitday.subwayalarm.data.Predictor.Prediction? {
+        aiTick
+        val f = favoriteForCurrent() ?: return null
+        return com.daitday.subwayalarm.data.Predictor.predict(
+            getApplication(), f.id, date, DepartureAlarm.weatherKindFor(prefs, f.id, date),
+        )
+    }
+
+    fun routeTrips(): List<com.daitday.subwayalarm.data.Predictor.Trip> {
+        aiTick
+        val f = favoriteForCurrent() ?: return emptyList()
+        return com.daitday.subwayalarm.data.Predictor.trips(getApplication(), f.id)
+    }
+
+    /** 관리자: 예측 시험용 가짜 이동 기록 ([daysAgo]일 전, 목표보다 [late]분 늦음) */
+    fun addFakeTrip(daysAgo: Int, late: Int, weather: String = "") {
+        val f = favoriteForCurrent() ?: run { message = "저장한 경로를 불러온 뒤 해 주세요"; return }
+        val d = java.time.LocalDate.now().minusDays(daysAgo.toLong())
+        com.daitday.subwayalarm.data.Predictor.record(
+            getApplication(), f.id,
+            com.daitday.subwayalarm.data.Predictor.Trip(d.toEpochDay(), d.dayOfWeek.value, weather, late, late, 0),
+        )
+        aiTick++; rescheduleDeparture()
+    }
+
+    fun clearTrips() {
+        favoriteForCurrent()?.let { com.daitday.subwayalarm.data.Predictor.clear(getApplication(), it.id) }
+        aiTick++; rescheduleDeparture()
+    }
+
     /** 약속을 미룸 (나설 수 있는 시각 때문에 늦을 때) */
     fun moveAppointment(minuteOfDay: Int) {
         setPlanTime(Math.floorMod(minuteOfDay, 24 * 60))
@@ -1237,7 +1279,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 적용 안 한 편집이 있으면 먼저 적용
         if (draft != null) applyDraft()
         if (journey == null) { message = "탈 구간(버스·지하철)을 먼저 추가해 주세요"; return }
-        TrackingService.start(getApplication<Application>(), plan)
+        TrackingService.start(
+            getApplication<Application>(), plan,
+            favId = favoriteForCurrent()?.id,
+            applied = routePrediction(java.time.LocalDate.now())?.minutes ?: 0,
+        )
         // 이 경로를 실제로 나선 시각 기록 → '보통 몇 시에 나서는지' 학습 (퇴근 시각 보정)
         favoriteForCurrent()?.let { f ->
             val t = java.time.LocalTime.now()

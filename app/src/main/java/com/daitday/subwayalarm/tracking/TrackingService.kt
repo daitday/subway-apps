@@ -200,6 +200,8 @@ class TrackingService : Service() {
         motion?.stop()
         motion = MotionSensors(this, motionListener).also { it.start() }
         // 아침 준비 학습: 집을 나선 시각 기록 (일어난 지 3시간 안일 때만 짝지어짐)
+        tripFavId = intent.getLongExtra(EXTRA_FAV, -1L)
+        tripApplied = intent.getIntExtra(EXTRA_APPLIED, 0)
         autoStarted = intent.getBooleanExtra(EXTRA_AUTO, false)
         autoStartedAt = System.currentTimeMillis()
         if (!autoStarted) prefs.recordLeave()
@@ -513,7 +515,29 @@ class TrackingService : Service() {
         }
     }
 
+    private var tripFavId = -1L
+    private var tripApplied = 0
+
+    /** 🤖 도착하면 '🎯 목표보다 몇 분 늦었/빨랐는지'를 그 경로의 예측 학습 데이터로 기록 */
+    private fun recordTripOutcome() {
+        if (tripFavId < 0 || appointmentWall == null || plannedArrivalWall == 0L) return
+        val now = System.currentTimeMillis()
+        val arriveDelay = Math.round((now - plannedArrivalWall) / 60_000.0).toInt().coerceIn(-60, 90)
+        val startedAt = prefs.tripBaseline?.getOrNull(0) ?: now
+        val leaveDelay = Math.round((startedAt - plannedStartWall) / 60_000.0).toInt().coerceIn(-90, 90)
+        val today = java.time.LocalDate.now()
+        com.daitday.subwayalarm.data.Predictor.record(
+            this, tripFavId,
+            com.daitday.subwayalarm.data.Predictor.Trip(
+                today.toEpochDay(), today.dayOfWeek.value, DepartureAlarm.weatherKindFor(prefs, tripFavId, today),
+                leaveDelay, arriveDelay, tripApplied,
+            ),
+        )
+        runCatching { DepartureAlarm.schedule(this) }   // 내일 알람부터 바로 반영
+    }
+
     private fun finishAfterArrival() {
+        recordTripOutcome()
         motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
         tickJob?.cancel()
@@ -564,6 +588,8 @@ class TrackingService : Service() {
         const val ACTION_BOARDED = "com.daitday.subwayalarm.BOARDED"
         const val ACTION_SIMULATE = "com.daitday.subwayalarm.SIMULATE"
         private const val EXTRA_AUTO = "auto"
+        private const val EXTRA_FAV = "favId"
+        private const val EXTRA_APPLIED = "applied"
         /** 자동 추적인데 이만큼 지나도 출발(첫 위치 확인)이 없으면 끔 */
         private const val AUTO_NO_MOVE_MS = 40 * 60_000L
         /** 자동 추적이 계획 도착보다 이만큼 지나도 안 끝나면 끔 */
@@ -583,11 +609,14 @@ class TrackingService : Service() {
         private const val TICK_MS = 10_000L
 
         /** [auto] = 🛰 자동 추적으로 시작 (출발 기록 안 남김, 움직임이 없으면 알아서 끔) */
-        fun start(context: Context, plan: Plan, auto: Boolean = false) {
+        /** [favId] = 저장 경로(도착하면 AI 예측 학습 기록), [applied] = 그날 예측으로 앞당긴 분 */
+        fun start(context: Context, plan: Plan, auto: Boolean = false, favId: Long? = null, applied: Int = 0) {
             val intent = Intent(context, TrackingService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PLAN, plan.toJson().toString())
                 .putExtra(EXTRA_AUTO, auto)
+                .putExtra(EXTRA_FAV, favId ?: -1L)
+                .putExtra(EXTRA_APPLIED, applied)
             ContextCompat.startForegroundService(context, intent)
         }
 
