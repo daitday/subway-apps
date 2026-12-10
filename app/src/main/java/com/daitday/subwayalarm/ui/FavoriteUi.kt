@@ -256,7 +256,7 @@ fun ApplySaveDialog(
                     label = { Text(if (isReverse) "이름 (예: 퇴근, 집에 가는 길)" else "이름 (예: 출근, 퇴근)") },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),
                 )
-                Text("저장하면 내 경로에 적용하고 첫 탑승·집 나설 시각·기상 시각과 알람을 다시 계산해요.", fontSize = 12.sp, color = AppColors.TextSecondary)
+                Text("저장하면 내 경로에 적용하고 첫 탑승·나서야 할 시각·기상 시각과 알람을 다시 계산해요.", fontSize = 12.sp, color = AppColors.TextSecondary)
             }
         },
         confirmButton = { TextButton(onClick = { onSave(overwrite, name) }) { Text("저장") } },

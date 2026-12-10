@@ -128,6 +128,23 @@ class Prefs(context: Context) {
         get() = sp.getString("planPlace", null)
         set(v) = sp.edit().putString("planPlace", v).apply()
 
+    /** 지금 내 경로의 '나설 수 있는 시각'(-1 = 제한 없음)과 보통 늦어지는 분 */
+    var planReady: Int
+        get() = sp.getInt("planReady", -1)
+        set(v) = sp.edit().putInt("planReady", v).apply()
+    var planReadyDelay: Int
+        get() = sp.getInt("planReadyDelay", 0)
+        set(v) = sp.edit().putInt("planReadyDelay", v).apply()
+
+    /** 경로별 실제 출발 기록(하루 중 분, 최근 7번): 추적을 직접 시작한 시각 */
+    fun routeLeaves(favId: Long): List<Int> =
+        sp.getString("leaves_$favId", "")!!.split(",").mapNotNull { it.toIntOrNull() }
+
+    fun recordRouteLeave(favId: Long, minuteOfDay: Int) {
+        val list = (routeLeaves(favId) + minuteOfDay).takeLast(7)
+        sp.edit().putString("leaves_$favId", list.joinToString(",")).apply()
+    }
+
     var bufferMinutes: Int
         get() = sp.getInt("bufferMin", 5)
         set(v) = sp.edit().putInt("bufferMin", v).apply()
@@ -147,7 +164,7 @@ class Prefs(context: Context) {
         get() = sp.getInt("departRepeat", 1)
         set(v) = sp.edit().putInt("departRepeat", v).apply()
 
-    /** 도착 목표에서 몇 초 전에 나가야 하는지 (경로 소요 + 여유). 알림 예약 때 계산해 저장 */
+    /** 도착 목표에서 몇 초 전에 나서야 하는지 (경로 소요 + 여유). 알림 예약 때 계산해 저장 */
     var departOffsetSec: Int
         get() = sp.getInt("departOffset", 0)
         set(v) = sp.edit().putInt("departOffset", v).apply()

@@ -94,7 +94,7 @@ class AlarmRingActivity : ComponentActivity() {
                             Spacer(Modifier.height(14.dp))
                             OutlinedAction("😴 5분 뒤 다시") { DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt); finish() }
                         } else {
-                            BigAction("🚶 나가요 (추적 시작)", AppColors.Accent) {
+                            BigAction("🚶 지금 나서요 (추적 시작)", AppColors.Accent) {
                                 AlarmPlayer.stop(this@AlarmRingActivity)
                                 if (alarmId == DepartureAlarm.TEST_ALARM_ID) { finish(); return@BigAction }
                                 startActivity(
@@ -106,7 +106,7 @@ class AlarmRingActivity : ComponentActivity() {
                                 finish()
                             }
                             Spacer(Modifier.height(14.dp))
-                            OutlinedAction("오늘은 안 나가요") { AlarmPlayer.stop(this@AlarmRingActivity); finish() }
+                            OutlinedAction("오늘은 안 나서요") { AlarmPlayer.stop(this@AlarmRingActivity); finish() }
                         }
                     }
                 }

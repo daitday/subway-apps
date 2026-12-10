@@ -17,9 +17,9 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * 알람 예약·울림. 알람마다 '나갈 시각'(약속 − 여유 − 이동)을 기준으로
- *  ⏰ 기상(나갈 시각 − 아침 준비) → 준비 단계마다 '다음: ○○' → 5분 전 → 🏠 지금 나가세요
- * 를 울립니다. '지금 나가세요'를 누르면 그 알람의 경로로 바로 추적을 시작합니다.
+ * 알람 예약·울림. 알람마다 '나서야 할 시각'(약속 − 여유 − 이동)을 기준으로
+ *  ⏰ 기상(나서야 할 시각 − 아침 준비) → 준비 단계마다 '다음: ○○' → 5분 전 → 🚪 지금 나서세요
+ * 를 울립니다. '지금 나서세요'를 누르면 그 알람의 경로로 바로 추적을 시작합니다.
  */
 object DepartureAlarm {
     const val STAGE_PREP = 0
@@ -100,7 +100,7 @@ object DepartureAlarm {
         prefs.scheduledCodes = emptySet()
     }
 
-    /** 이 알람의 다음 '나갈 시각' */
+    /** 이 알람의 다음 '나서야 할 시각' */
     fun nextLeave(a: AlarmItem, now: LocalDateTime = LocalDateTime.now()): LocalDateTime? {
         for (d in 0..8) {
             val date = now.toLocalDate().plusDays(d.toLong())
@@ -211,6 +211,13 @@ object DepartureAlarm {
         val clock = "%02d:%02d".format(leave.hour, leave.minute)
         val target = AlarmItem.hhmm(a.targetMinute)
         val goal = AlarmItem.hhmm(Math.floorMod(a.targetMinute - a.bufferMin, 24 * 60))
+        // 나설 수 있는 시각(퇴근 등) 때문에 계획보다 늦게 나서는 날: 도착 예상과 약속까지 남는 분
+        val lateBy = a.lateByReady(BoardLog.isWeekend(leaveZ.toLocalDate()))
+        val lateNote = if (lateBy > 0) {
+            val eta = Math.floorMod(a.targetMinute - a.bufferMin + lateBy, 24 * 60)
+            val spare = a.bufferMin - lateBy
+            " · 계획보다 ${lateBy}분 늦은 출발 → ${AlarmItem.hhmm(eta)} 도착 예상 (" + (if (spare >= 0) "약속 ${spare}분 전" else "약속에 ${-spare}분 늦음") + ")"
+        } else ""
         val routine = prepFor(prefs, a)
         val label = a.name.ifBlank { "약속" }
         val weather = prefs.weatherFor(a.id)?.takeIf { it.day == leaveZ.toLocalDate().toEpochDay() && it.extraMin > 0 }
@@ -218,15 +225,15 @@ object DepartureAlarm {
             stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
                 weather?.let { append("${it.note} → ${it.extraMin}분 일찍 깨웠어요 · ") }
                 if (a.firstRide.isNotEmpty()) append("$boardClock ${a.firstRide} 탑승 · ")
-                append("$clock 집 나서기 · 🎯 $goal 도착 목표 ($target $label)")
+                append("$clock 나서기 · 🎯 $goal 도착 목표 ($target $label)")
                 routine.firstOrNull()?.let { append(" · 먼저 ${it.emoji} ${it.label} ${it.minutes}분") }
             }
             stage >= STAGE_STEP_BASE -> {
                 val item = routine.getOrNull(stage - STAGE_STEP_BASE)
-                "다음: ${item?.emoji ?: ""} ${item?.label ?: "준비"}" to "${item?.minutes ?: 0}분 · $clock 에 나가야 해요"
+                "다음: ${item?.emoji ?: ""} ${item?.label ?: "준비"}" to "${item?.minutes ?: 0}분 · $clock 에 나서야 해요"
             }
-            stage == STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나가야 🎯 $goal 에 도착해요 · 신발 신을 시간!"
-            else -> "지금 나가세요!" to (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표 ($target $label) · 눌러서 추적 시작"
+            stage == STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나서야 🎯 $goal 에 도착해요 · 신발 신을 시간!$lateNote"
+            else -> "지금 나서세요!" to (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표 ($target $label)$lateNote · 눌러서 추적 시작"
         }
         ReminderScheduler.createChannel(context)
         val nid = code(alarmId, stage)
@@ -292,7 +299,7 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
             if (stage == DepartureAlarm.STAGE_LEAVE) {
                 AlarmRingService.start(
                     context, DepartureAlarm.TEST_ALARM_ID, DepartureAlarm.STAGE_LEAVE, System.currentTimeMillis(),
-                    "🧪 지금 나가세요! (테스트)", "출발 알람이 잘 울리고 있어요. 실제로는 첫 버스·약속 시각이 함께 나와요.", null,
+                    "🧪 지금 나서세요! (테스트)", "출발 알람이 잘 울리고 있어요. 실제로는 첫 버스·약속 시각이 함께 나와요.", null,
                 )
                 return
             }

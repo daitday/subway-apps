@@ -78,6 +78,8 @@ data class Favorite(
         .put("target", targetMinute ?: JSONObject.NULL)
         .put("buffer", bufferMin ?: JSONObject.NULL)
         .put("place", place ?: JSONObject.NULL)
+        .put("ready", readyMinute ?: JSONObject.NULL)
+        .put("readyDelay", readyDelay ?: JSONObject.NULL)
         .put("prep", prep?.let { org.json.JSONArray(RoutineItem.listToJson(it)) } ?: JSONObject.NULL)
 
     companion object {
@@ -104,6 +106,8 @@ data class Favorite(
             targetMinute = if (o.isNull("target") || !o.has("target")) null else o.optInt("target"),
             bufferMin = if (o.isNull("buffer") || !o.has("buffer")) null else o.optInt("buffer"),
             place = if (o.isNull("place") || !o.has("place")) null else o.optString("place"),
+            readyMinute = if (o.isNull("ready") || !o.has("ready")) null else o.optInt("ready"),
+            readyDelay = if (o.isNull("readyDelay") || !o.has("readyDelay")) null else o.optInt("readyDelay"),
             prep = o.optJSONArray("prep")?.let { RoutineItem.listFromJson(it.toString()) },
         )
 

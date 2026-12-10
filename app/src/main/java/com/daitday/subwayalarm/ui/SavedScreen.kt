@@ -312,7 +312,7 @@ private fun AutoTrackPanel(
     ) {
         Text("🛰 자동 추적할 경로를 고르세요", fontSize = 16.sp, fontWeight = FontWeight.Bold)
         Text(
-            "고른 경로마다 계획 시각(집 나설 시각 ${com.daitday.subwayalarm.tracking.AutoTrack.LEAD_MIN}분 전)에 추적이 스스로 시작돼요. " +
+            "고른 경로마다 계획 시각(나서야 할 시각 ${com.daitday.subwayalarm.tracking.AutoTrack.LEAD_MIN}분 전)에 추적이 스스로 시작돼요. " +
                 "한 번에 하나만 추적하고, 계획 시간이 겹치는 경로는 함께 켤 수 없어요.",
             fontSize = 12.sp, color = AppColors.TextSecondary,
         )

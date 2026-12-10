@@ -20,7 +20,7 @@ import com.daitday.subwayalarm.ui.AlarmRingActivity
  * 알람이 울리는 동안 앱을 살려두는 포그라운드 서비스.
  * - 잠금 화면 위에 전체 화면 알람([AlarmRingActivity])을 띄움
  * - 화면이 꺼져 있어도 끝까지 울리도록 웨이크락 유지
- * 기상 알람과 '지금 나가세요'에 씁니다.
+ * 기상 알람과 '지금 나서세요'에 씁니다.
  */
 class AlarmRingService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
@@ -110,7 +110,7 @@ class AlarmRingService : Service() {
         fun createChannel(context: Context) {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CH_RING, "알람 울림", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "기상 알람과 '지금 나가세요' 알람"
+                    description = "기상 알람과 '지금 나서세요' 알람"
                     setSound(null, null)   // 소리는 앱이 직접 재생
                     enableVibration(false)
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC

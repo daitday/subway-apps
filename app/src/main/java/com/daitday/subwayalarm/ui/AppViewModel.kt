@@ -143,6 +143,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 역순(돌아오는 길)은 약속 시각이 다르니 비움, 그 밖엔 지금 약속 시각 유지
             targetMinute = if (draftIsReverse) null else (saved?.targetMinute ?: if (planByArrival && planMinute >= 0) planMinute else null),
             bufferMin = saved?.bufferMin ?: bufferMinutes, place = if (draftIsReverse) null else (saved?.place ?: planPlace),
+            readyMinute = if (draftIsReverse) null else (saved?.readyMinute ?: planReady.takeIf { it >= 0 }),
+            readyDelay = if (draftIsReverse) null else (saved?.readyDelay ?: planReadyDelay.takeIf { planReady >= 0 }),
             prep = if (draftIsReverse) emptyList() else (saved?.prep ?: planPrep),
         )
         saveFavorite(fav)
@@ -505,7 +507,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- 시간 계획 ----------
 
-    /** true = 도착 목표 시각 기준으로 나갈 시각 계산, false = 출발 시각 기준으로 도착 시각 계산 */
+    /** true = 도착 목표 시각 기준으로 나서야 할 시각 계산, false = 출발 시각 기준으로 도착 시각 계산 */
     var planByArrival by mutableStateOf(prefs.planByArrival)
         private set
     /** 기준 시각(하루 중 분), -1 = 지금 */
@@ -540,9 +542,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (t != null) {
             val rec = com.daitday.subwayalarm.data.Place.recommended(t, plan)
             bufferMinutes = rec; prefs.bufferMinutes = rec
-            message = "${t.emoji} ${t.name}: 약속 ${rec}분 전 도착으로 맞췄어요 · 알람·집 나설 시각도 함께 앞당겼어요"
+            message = "${t.emoji} ${t.name}: 약속 ${rec}분 전 도착으로 맞췄어요 · 알람·나서야 할 시각도 함께 앞당겼어요"
         }
         syncTimeToSavedRoute(); rescheduleDeparture()
+    }
+
+    // ---- 나설 수 있는 시각 (퇴근·수업 끝) ----
+    /** -1 = 제한 없음 */
+    var planReady by mutableStateOf(prefs.planReady)
+        private set
+    var planReadyDelay by mutableStateOf(prefs.planReadyDelay)
+        private set
+
+    fun setReady(minuteOfDay: Int) {
+        planReady = minuteOfDay; prefs.planReady = minuteOfDay
+        syncTimeToSavedRoute(); rescheduleDeparture()
+    }
+
+    fun setReadyDelay(min: Int) {
+        planReadyDelay = min; prefs.planReadyDelay = min
+        syncTimeToSavedRoute(); rescheduleDeparture()
+    }
+
+    /** 이 경로의 실제 출발 기록 (직접 추적을 시작한 시각) */
+    fun routeLeaves(): List<Int> { readyTick; return favoriteForCurrent()?.let { prefs.routeLeaves(it.id) } ?: emptyList() }
+    private var readyTick by mutableStateOf(0)
+
+    /** 실제 출발 기록 3번 이상이면 보통 나서는 시각(중앙값) */
+    fun usualLeave(): Int? {
+        val l = routeLeaves().takeLast(5)
+        if (l.size < 3) return null
+        return l.sorted()[l.size / 2]
+    }
+
+    /** 약속을 미룸 (나설 수 있는 시각 때문에 늦을 때) */
+    fun moveAppointment(minuteOfDay: Int) {
+        setPlanTime(Math.floorMod(minuteOfDay, 24 * 60))
+        message = "📍 약속을 ${com.daitday.subwayalarm.data.AlarmItem.hhmm(Math.floorMod(minuteOfDay, 24 * 60))}로 바꿨어요 · 상대에게 미리 알려 주세요"
     }
 
     /** 지금 경로·장소 기준 권장 여유 (장소를 안 골랐으면 null) */
@@ -552,8 +588,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun syncTimeToSavedRoute() {
         if (!planByArrival || planMinute < 0) return
         val fav = favoriteForCurrent() ?: return
-        if (fav.targetMinute == planMinute && fav.bufferMin == bufferMinutes && fav.place == planPlace) return
-        val updated = fav.copy(targetMinute = planMinute, bufferMin = bufferMinutes, place = planPlace)
+        val ready = planReady.takeIf { it >= 0 }
+        val delay = planReadyDelay.takeIf { ready != null }
+        if (fav.targetMinute == planMinute && fav.bufferMin == bufferMinutes && fav.place == planPlace &&
+            fav.readyMinute == ready && fav.readyDelay == delay) return
+        val updated = fav.copy(targetMinute = planMinute, bufferMin = bufferMinutes, place = planPlace, readyMinute = ready, readyDelay = delay)
         favorites = favorites.map { if (it.id == fav.id) updated else it }
         prefs.saveFavorites(favorites)
     }
@@ -712,7 +751,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         com.daitday.subwayalarm.data.Place.of(favFor(a)?.place ?: if (a.favoriteId == null) planPlace else null)
 
     /**
-     * 알람 시각은 모두 경로에서 계산: 약속 시각·여유(경로) → 이동 → 첫 탑승 → 집 나서기 → 아침 준비 → 기상
+     * 알람 시각은 모두 경로에서 계산: 약속 시각·여유(경로) → 이동 → 첫 탑승 → 나서기 → 아침 준비 → 기상
      */
     fun withComputed(a: com.daitday.subwayalarm.data.AlarmItem): com.daitday.subwayalarm.data.AlarmItem {
         val p = planFor(a)
@@ -734,6 +773,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             firstRide = firstRide?.let { if (it.isBus) it.label else "지하철 " + (b.route?.stops?.getOrNull(it.start)?.line?.name ?: "") }?.trim() ?: "",
             firstStop = firstRide?.let { b.route?.stops?.getOrNull(it.start)?.station?.name } ?: "",
             boardKey = firstRide?.takeIf { it.isBus }?.key ?: "",
+            // 나설 수 있는 시각(+보통 늦어지는 분)보다 일찍 나서야 하면 그 시각에 '지금 나서세요'
+            readyMinute = favFor(a)?.readyMinute?.let { it + (favFor(a)?.readyDelay ?: 0) } ?: -1,
         )
         return com.daitday.subwayalarm.data.AlarmItem.withLearning(getApplication(), computed)
     }
@@ -797,7 +838,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
             )
         }
-        // 겹침 확인: [시작(집 나설 시각 5분 전), 약속 시각]
+        // 겹침 확인: [시작(나서야 할 시각 5분 전), 약속 시각]
         fun range(a: com.daitday.subwayalarm.data.AlarmItem): IntRange {
             val st = com.daitday.subwayalarm.tracking.AutoTrack.startMinute(a)
             val end = a.targetMinute.let { if (it < st) it + 24 * 60 else it }
@@ -833,6 +874,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         bufferMinutes = prefs.bufferMinutes
         planPlace = prefs.planPlace
         planPrep = prefs.planPrep
+        planReady = prefs.planReady
+        planReadyDelay = prefs.planReadyDelay
     }
 
     fun refreshAlarms() { alarms = prefs.alarms }
@@ -953,7 +996,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val mins = java.time.Duration.between(java.time.LocalDateTime.now(), first).toMinutes().coerceAtLeast(0)
         val h = mins / 60; val m = mins % 60
         val span = if (h > 0) "${h}시간 ${m}분" else "${m}분"
-        return if (a.wakeOn) "⏰ $span 후에 깨워드릴게요" else "🏠 $span 후에 출발 알림을 드릴게요"
+        return if (a.wakeOn) "⏰ $span 후에 깨워드릴게요" else "🚪 $span 후에 출발 알림을 드릴게요"
     }
 
     /** 가장 가까운 알람 (메인 카드용) */
@@ -1088,6 +1131,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             now, "", "", "", plan = plan, starred = starred, savedAt = now,
             targetMinute = if (planByArrival && planMinute >= 0) planMinute else null,
             bufferMin = bufferMinutes, place = planPlace, prep = planPrep,
+            readyMinute = planReady.takeIf { it >= 0 }, readyDelay = planReadyDelay.takeIf { planReady >= 0 },
         )
     }
 
@@ -1144,6 +1188,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         fav.bufferMin?.let { bufferMinutes = it; prefs.bufferMinutes = it }
         planPlace = fav.place; prefs.planPlace = fav.place
         planPrep = fav.prep; prefs.planPrep = fav.prep
+        planReady = fav.readyMinute ?: -1; prefs.planReady = planReady
+        planReadyDelay = fav.readyDelay ?: 0; prefs.planReadyDelay = planReadyDelay
         return journey != null
     }
 
@@ -1159,6 +1205,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (draft != null) applyDraft()
         if (journey == null) { message = "탈 구간(버스·지하철)을 먼저 추가해 주세요"; return }
         TrackingService.start(getApplication<Application>(), plan)
+        // 이 경로를 실제로 나선 시각 기록 → '보통 몇 시에 나서는지' 학습 (퇴근 시각 보정)
+        favoriteForCurrent()?.let { f ->
+            val t = java.time.LocalTime.now()
+            prefs.recordRouteLeave(f.id, t.hour * 60 + t.minute); readyTick++
+        }
     }
 
     fun stopTracking() {

@@ -608,7 +608,7 @@ private fun DraftBar(vm: AppViewModel, onApplyAndSave: () -> Unit) {
     ) {
         Text("✏️ 경로를 바꿨어요 (아직 적용 전)", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         Text(
-            "아래 시간표는 미리보기예요. [적용하고 저장]을 누르면 첫 탑승·집 나설 시각·기상 시각과 알람을 이 경로로 다시 계산하고 " +
+            "아래 시간표는 미리보기예요. [적용하고 저장]을 누르면 첫 탑승·나서야 할 시각·기상 시각과 알람을 이 경로로 다시 계산하고 " +
                 (saved?.let { "이름을 정해 새 경로로 저장하거나 '${it.title}'에 덮어써요." } ?: "이름을 물어보고 저장 목록에 넣어요."),
             fontSize = 13.sp, color = AppColors.TextSecondary,
         )

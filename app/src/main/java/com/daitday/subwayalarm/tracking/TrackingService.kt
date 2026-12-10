@@ -51,7 +51,7 @@ class TrackingService : Service() {
     private var built: BuiltPlan? = null
 
     // ---- 계획 대비 진행 ----
-    /** 계획상 집에서 나가는 시각 (벽시계 ms) */
+    /** 계획상 나서는 시각 (벽시계 ms) */
     private var plannedStartWall = 0L
     /** 계획상 도착 시각 */
     private var plannedArrivalWall = 0L

@@ -208,7 +208,7 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         if (!tracking.active && vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING)
     }
 
-    // '지금 나가세요' 출발 알림을 눌러 들어온 경우: 알람 끄고 현재 계획으로 추적 시작
+    // '지금 나서세요' 출발 알림을 눌러 들어온 경우: 알람 끄고 현재 계획으로 추적 시작
     LaunchedEffect(vm.pendingStartPlan) {
         if (!vm.pendingStartPlan) return@LaunchedEffect
         vm.pendingStartPlan = false

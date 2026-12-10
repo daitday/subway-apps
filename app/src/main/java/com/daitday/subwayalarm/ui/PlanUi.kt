@@ -273,7 +273,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
     ) {
         Text("⏰ 시간 계획", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = !byArrival, onClick = { vm.setPlanMode(false) }, label = { Text("나가는 시각 기준") })
+            FilterChip(selected = !byArrival, onClick = { vm.setPlanMode(false) }, label = { Text("나서는 시각 기준") })
             FilterChip(selected = byArrival, onClick = { vm.setPlanMode(true) }, label = { Text("약속 시각 기준") })
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -311,7 +311,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                     Text("${firstRide.detail.substringBefore(" →")}에서", fontSize = 13.sp, color = AppColors.TextSecondary)
                     if (firstRide.isBus && boardLearn != null) BoardSourceNote(boardLearn)
                 }
-                Text("🏠 ${hhmm(start)}에 집에서 나가기", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("🚪 ${hhmm(start)}까지 나서야 해요", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 if (prep > 0) Text("⏰ ${hhmm(start.minusMinutes(prep.toLong()))}에 일어나기 (준비 ${prep}분)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 val left = java.time.Duration.between(now, start).toMinutes()
                 val place = com.daitday.subwayalarm.data.Place.of(vm.planPlace)
@@ -325,9 +325,12 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 )
             } else {
                 Text("🏁 ${hhmm(arrive)} 도착 예정", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("🏠 ${hhmm(start)} 출발 · 총 ${formatDuration(total)}", fontSize = 14.sp, color = AppColors.TextSecondary)
+                Text("🚪 ${hhmm(start)} 출발 · 총 ${formatDuration(total)}", fontSize = 14.sp, color = AppColors.TextSecondary)
             }
         }
+
+        // 언제부터 나설 수 있는지 (퇴근·수업 끝): 나서야 할 시각보다 늦으면 경고와 해결책
+        if (byArrival) ReadySection(vm, start, arrive, buffer)
 
         // 아침 준비 (약속 시각 기준일 때) — 경로마다 따로: 퇴근길엔 없음
         if (byArrival && vm.effectiveRoutine.isEmpty()) {
@@ -443,7 +446,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         val state = rememberTimePickerState(initialHour = init.hour, initialMinute = init.minute, is24Hour = false)
         AlertDialog(
             onDismissRequest = { picking = false },
-            title = { Text(if (byArrival) "도착 목표 시각" else "집에서 나가는 시각") },
+            title = { Text(if (byArrival) "도착 목표 시각" else "나서는 시각") },
             text = { TimePicker(state = state) },
             confirmButton = {
                 TextButton(onClick = { vm.setPlanTime(state.hour * 60 + state.minute); picking = false }) { Text("확인") }
@@ -605,7 +608,7 @@ private fun WaitDialog(isBus: Boolean, current: Int?, onSave: (Int?) -> Unit, on
 
 /**
  * 📍 어디 가세요? 장소 종류를 고르면 '약속 몇 분 전 도착'을 권하고(장소 권장 + 경로 지연 대비),
- * 도착 목표를 앞당겨 집 나설 시각·기상 알람까지 모두 당겨요.
+ * 도착 목표를 앞당겨 나서야 할 시각·기상 알람까지 모두 당겨요.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -646,5 +649,102 @@ private fun PlaceSection(vm: AppViewModel, buffer: Int) {
                 label = { Text((if (m == 0) "딱 맞게" else "${m}분") + if (m == vm.recommendedBuffer) " (권장)" else "") },
             )
         }
+    }
+}
+
+
+/**
+ * 🏢 언제부터 나설 수 있어요? (퇴근·수업이 끝나는 시각)
+ * 계산상 '나서야 할 시각'이 그보다 이르면, 실제로 나서게 될 시각(+보통 늦어지는 분)으로 다시 계산해
+ * 도착 목표·약속에 얼마나 늦는지 보여주고, 약속 미루기 같은 해결책을 줘요.
+ * 실제로 추적을 시작한 시각을 기록해 '보통 몇 시에 나서는지'도 알려줘요.
+ */
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ReadySection(vm: AppViewModel, start: LocalTime, arrive: LocalTime, buffer: Int) {
+    var pickingReady by remember { mutableStateOf(false) }
+    val ready = vm.planReady
+    fun hm(m: Int) = "%02d:%02d".format(Math.floorMod(m, 1440) / 60, Math.floorMod(m, 1440) % 60)
+    val needMin = start.hour * 60 + start.minute
+
+    Column(
+        Modifier.fillMaxWidth().background(AppColors.Background, RoundedCornerShape(14.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("🏢 언제부터 나설 수 있어요?", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("퇴근·수업이 끝나는 시각 (집에서 나설 땐 비워 두세요)", fontSize = 12.sp, color = AppColors.TextSecondary)
+            }
+            OutlinedButton(onClick = { pickingReady = true }) { Text(if (ready >= 0) hm(ready) else "정하기") }
+            if (ready >= 0) TextButton(onClick = { vm.setReady(-1) }) { Text("없음", color = AppColors.TextSecondary) }
+        }
+        // 실제 출발 기록
+        val leaves = vm.routeLeaves()
+        val usual = vm.usualLeave()
+        if (usual != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "📊 실제로 나선 시각: ${leaves.takeLast(5).joinToString(" · ") { hm(it) }} → 보통 ${hm(usual)}",
+                    fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.weight(1f),
+                )
+                if (ready >= 0 && ready + vm.planReadyDelay != usual) TextButton(onClick = { vm.setReadyDelay(Math.floorMod(usual - ready, 1440).coerceAtMost(60)) }) {
+                    Text("반영", color = AppColors.Accent)
+                }
+                else if (ready < 0) TextButton(onClick = { vm.setReady(usual) }) { Text("이 시각으로", color = AppColors.Accent) }
+            }
+        } else if (leaves.isNotEmpty()) {
+            Text("📊 실제 출발 기록 ${leaves.size}/3번 · 3번 모이면 보통 몇 시에 나서는지 알려줘요", fontSize = 12.sp, color = AppColors.TextSecondary)
+        }
+        if (ready >= 0) {
+            Text("보통 몇 분 늦게 나서게 돼요? (정리·인사·엘리베이터)", fontSize = 12.sp, color = AppColors.TextSecondary)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(0, 5, 10, 15, 20, 30).forEach { m ->
+                    FilterChip(selected = vm.planReadyDelay == m, onClick = { vm.setReadyDelay(m) }, label = { Text(if (m == 0) "정시" else "+${m}분") })
+                }
+            }
+            val real = ready + vm.planReadyDelay
+            var late = real - needMin
+            if (late > 720) late -= 1440
+            if (late < -720) late += 1440
+            val goal = arrive.hour * 60 + arrive.minute
+            if (late <= 0) {
+                Text(
+                    "✅ ${hm(real)}에 나서도 🎯 ${hm(goal)} 도착 목표에 맞아요" + (if (late < 0) " · ${-late}분 여유 (${hm(needMin)}까지만 나서면 돼요)" else ""),
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8BD17C),
+                )
+            } else {
+                val arriveReal = goal + late
+                val appt = goal + buffer
+                val over = arriveReal - appt
+                Text(
+                    "⚠ ${hm(needMin)}에 나서야 하는데 ${hm(ready)}" + (if (vm.planReadyDelay > 0) "+${vm.planReadyDelay}분" else "") +
+                        " → 실제로는 ${hm(real)}에 나서게 돼요 → ${hm(arriveReal)} 도착 (🎯 목표보다 ${late}분 늦음)",
+                    fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D),
+                )
+                if (over <= 0) {
+                    Text("약속 ${hm(appt)}에는 ${-over}분 전에 도착해요. 일찍 도착할 여유를 그만큼 쓰는 거예요. 출발 알림은 ${hm(real)}에 울려요.",
+                        fontSize = 12.sp, color = AppColors.TextSecondary)
+                } else {
+                    Text("🚨 이대로면 약속 ${hm(appt)}에 ${over}분 늦어요", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
+                    Text("해결 방법: ① 약속을 미루고 미리 알리기 ② 더 빠른 경로(환승 줄이기·택시 구간)로 바꾸기 ③ 일찍 나설 수 있게 조정하기",
+                        fontSize = 12.sp, color = AppColors.TextSecondary)
+                    val suggested = ((appt + over + 4) / 5) * 5   // 5분 단위로 올림
+                    TextButton(onClick = { vm.moveAppointment(suggested) }) { Text("📍 약속을 ${hm(suggested)}로 미루기", color = AppColors.Accent) }
+                }
+            }
+        }
+    }
+
+    if (pickingReady) {
+        val init = if (ready >= 0) ready else 18 * 60
+        val state = rememberTimePickerState(initialHour = init / 60, initialMinute = init % 60, is24Hour = false)
+        AlertDialog(
+            onDismissRequest = { pickingReady = false },
+            title = { Text("언제부터 나설 수 있어요?") },
+            text = { TimePicker(state = state) },
+            confirmButton = { TextButton(onClick = { vm.setReady(state.hour * 60 + state.minute); pickingReady = false }) { Text("확인") } },
+            dismissButton = { TextButton(onClick = { pickingReady = false }) { Text("취소") } },
+        )
     }
 }

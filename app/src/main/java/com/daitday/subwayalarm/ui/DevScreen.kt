@@ -151,7 +151,7 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DevButton("출발 알람 10초 뒤", Modifier.weight(1f)) {
-                            DepartureAlarm.scheduleTest(context, 10, wakeKey, DepartureAlarm.STAGE_LEAVE); note("'지금 나가세요' 알람 10초 뒤 예약")
+                            DepartureAlarm.scheduleTest(context, 10, wakeKey, DepartureAlarm.STAGE_LEAVE); note("'지금 나서세요' 알람 10초 뒤 예약")
                         }
                         DevButton("예약 취소", Modifier.weight(1f)) { DepartureAlarm.cancelTest(context); note("테스트 예약 취소") }
                     }
@@ -240,7 +240,7 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                         val ring = DepartureAlarm.nextFirstRing(a)
                         Text(
                             "${if (a.enabled) "🟢" else "⚪"} ${a.name.ifBlank { a.summary.take(18) }} · ${a.repeatText()}\n" +
-                                "   기상 ${AlarmItem.hhmm(a.wakeMinute)} · 나가기 ${AlarmItem.hhmm(a.leaveMinute)} · 탑승 ${AlarmItem.hhmm(a.boardMinute)}" +
+                                "   기상 ${AlarmItem.hhmm(a.wakeMinute)} · 나서기 ${AlarmItem.hhmm(a.leaveMinute)} · 탑승 ${AlarmItem.hhmm(a.boardMinute)}" +
                                 (if (a.boardKey.isNotEmpty()) " (${if (a.usesLearned(a.primaryWeekend)) "학습" else "기준표"})" else "") +
                                 "\n   다음 울림: " + (ring?.let { it.toString().replace('T', ' ').take(16) } ?: "-"),
                             fontSize = 13.sp, fontFamily = FontFamily.Monospace,

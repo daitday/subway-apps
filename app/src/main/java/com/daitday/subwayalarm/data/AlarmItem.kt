@@ -37,6 +37,8 @@ data class AlarmItem(
     val firstStop: String = "",
     /** 이 알람의 아침 준비 항목 (씻기·식사·날씨…). null이면 예전처럼 공통 준비 항목 */
     val prep: List<RoutineItem>? = null,
+    /** 나설 수 있는 시각(-1 = 제한 없음): 계산상 나서야 할 시각이 이보다 이르면 이 시각에 '지금 나서세요' */
+    val readyMinute: Int = -1,
     /** 첫 정류장/역 위치 (날씨 확인용) */
     val lat: Double = 0.0,
     val lon: Double = 0.0,
@@ -61,15 +63,33 @@ data class AlarmItem(
     fun usesLearned(weekend: Boolean): Boolean = learned(weekend) >= 0
 
     /** 그날 쓸 '나간 뒤 약속(− 여유)까지' 초: 배운 버스가 있으면 그 버스에 맞춤 */
-    fun offsetFor(weekend: Boolean): Int {
+    /** 계산상 '나서야 할' 시각까지의 초 (나설 수 있는 시각 제한 전) */
+    fun baseOffsetFor(weekend: Boolean): Int {
         val b = learned(weekend)
         if (b < 0) return offsetSec
         val leave = b - BoardLog.MARGIN_MIN - ceilMin(homeWalkSec)
         return Math.floorMod(targetMinute - bufferMin - leave, 24 * 60) * 60
     }
 
+    /** 나서야 할 시각이 나설 수 있는 시각보다 이르면 몇 분 늦게 나서게 되는지 (0 = 문제 없음) */
+    fun lateByReady(weekend: Boolean): Int {
+        if (readyMinute < 0) return 0
+        val need = Math.floorMod(targetMinute - bufferMin - ceilMin(baseOffsetFor(weekend)), 24 * 60)
+        var d = readyMinute - need
+        if (d > 720) d -= 1440
+        if (d < -720) d += 1440
+        return d.coerceAtLeast(0)
+    }
+
+    /** 그날 실제로 쓸 오프셋: 나설 수 있는 시각보다 일찍 나서야 하면 그 시각으로 미룸 */
+    fun offsetFor(weekend: Boolean): Int {
+        val late = lateByReady(weekend)
+        return if (late <= 0) baseOffsetFor(weekend) else (ceilMin(baseOffsetFor(weekend)) - late).coerceAtLeast(0) * 60
+    }
+
     fun leaveMinuteFor(weekend: Boolean): Int = Math.floorMod(targetMinute - bufferMin - ceilMin(offsetFor(weekend)), 24 * 60)
-    fun boardMinuteFor(weekend: Boolean): Int = learned(weekend).takeIf { it >= 0 } ?: baseBoardMinute
+    fun boardMinuteFor(weekend: Boolean): Int =
+        Math.floorMod((learned(weekend).takeIf { it >= 0 } ?: baseBoardMinute) + lateByReady(weekend), 24 * 60)
 
     /** 화면 표시 기준: 주말만 반복하면 주말, 아니면 평일 */
     val primaryWeekend: Boolean get() = days != 0 && days and Favorite.WEEKDAYS == 0
@@ -91,7 +111,7 @@ data class AlarmItem(
         else -> 0
     }
 
-    /** 나갈 시각(하루 중 분, 0~1439) */
+    /** 나서야 할 시각(하루 중 분, 0~1439) */
     val leaveMinute: Int get() = leaveMinuteFor(primaryWeekend)
     /** 일어날 시각(하루 중 분) */
     val wakeMinute: Int get() = Math.floorMod(leaveMinute - routineMin, 24 * 60)
@@ -111,7 +131,7 @@ data class AlarmItem(
         .put("offset", offsetSec).put("routine", routineMin).put("summary", summary)
         .put("hasTarget", hasTarget).put("homeWalk", homeWalkSec).put("firstWait", firstWaitSec)
         .put("firstRide", firstRide).put("firstStop", firstStop).put("boardKey", boardKey)
-        .put("lat", lat).put("lon", lon)
+        .put("lat", lat).put("lon", lon).put("ready", readyMinute)
         .apply { prep?.let { put("prep", org.json.JSONArray(RoutineItem.listToJson(it))) } }
 
     companion object {
@@ -137,6 +157,7 @@ data class AlarmItem(
             firstStop = o.optString("firstStop"),
             boardKey = o.optString("boardKey"),
             lat = o.optDouble("lat", 0.0), lon = o.optDouble("lon", 0.0),
+            readyMinute = o.optInt("ready", -1),
             prep = o.optJSONArray("prep")?.let { RoutineItem.listFromJson(it.toString()) },
         )
 

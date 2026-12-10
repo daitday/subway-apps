@@ -91,7 +91,7 @@ fun AlarmListScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long?) -> Uni
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("알람이 없어요", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "약속(도착) 시각만 정하면 경로와 아침 준비 시간을 거꾸로 계산해서\n⏰ 일어날 시각과 🏠 나갈 시각에 알려드려요.",
+                        "약속(도착) 시각만 정하면 경로와 아침 준비 시간을 거꾸로 계산해서\n⏰ 일어날 시각과 🚪 나서야 할 시각에 알려드려요.",
                         fontSize = 14.sp, color = AppColors.TextSecondary,
                     )
                 }
@@ -209,13 +209,13 @@ private fun AlarmRow(vm: AppViewModel, a: AlarmItem, onClick: () -> Unit) {
             if (a.wakeOn && wExtra > 0) Text("${w!!.note} → ${wExtra}분 일찍", fontSize = 13.sp, color = AppColors.Lavender)
             Text(
                 if (!a.hasTarget) "⚠ 경로에 약속 시각이 없어요"
-                else (if (a.wakeOn) "⏰ 기상" else "🏠 출발") +
+                else (if (a.wakeOn) "⏰ 기상" else "🚪 출발") +
                     (if (a.firstRide.isNotEmpty()) " · ${if (a.firstRide.contains("버스")) "🚌" else "🚇"} ${hm(a.boardMinute)} 탑승" else "") +
                     " · 📍 ${hm(a.targetMinute)} ${a.name.ifBlank { "도착" }}",
                 fontSize = 14.sp, color = if (a.enabled) AppColors.TextSecondary else AppColors.Passed,
             )
             Text(
-                "${a.repeatText()} · ${vm.planNameFor(a)}" + if (a.wakeOn && a.departOn) " · 🏠 ${hm(a.leaveMinute)} 출발" else "",
+                "${a.repeatText()} · ${vm.planNameFor(a)}" + if (a.wakeOn && a.departOn) " · 🚪 ${hm(a.leaveMinute)} 출발" else "",
                 fontSize = 13.sp, color = if (a.enabled) AppColors.TextSecondary else AppColors.Passed,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -335,7 +335,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         if (wExtra > 0) {
                             CalcRow("🌂", "${w!!.note} 여유 ${wExtra}분", t, small = true)
                         }
-                        CalcRow("🏠", "집에서 나가기", calc.leaveMinute, strong = true)
+                        CalcRow("🚪", "나서기", calc.leaveMinute, strong = true)
                         if (calc.firstRide.isNotEmpty()) {
                             CalcRow("🚶", "${calc.firstStop} 도착", calc.atStopMinute, small = true)
                             CalcRow(if (calc.firstRide.contains("버스")) "🚌" else "🚇", "${calc.firstRide} 타기", calc.boardMinute, strong = true)
@@ -390,7 +390,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         PickRow("🔔 기상벨", WakeSound.displayName(context, draft.sound, draft.soundName)) { pickingSound = true }
                     }
                     HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f))
-                    ToggleRow("🏠 출발 알림", "5분 전 · 지금 나가세요(알람) · 누르면 추적 시작", draft.departOn) { draft = draft.copy(departOn = it) }
+                    ToggleRow("🚪 출발 알림", "5분 전 · 지금 나서세요(알람) · 누르면 추적 시작", draft.departOn) { draft = draft.copy(departOn = it) }
                     if (!draft.wakeOn && !draft.departOn) {
                         Text("⚠ 둘 다 끄면 아무것도 울리지 않아요", fontSize = 13.sp, color = Danger)
                     }
@@ -402,7 +402,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                     val eff = vm.effectivePrepOf(draft)
                     val normalTotal = eff.sumOf { it.minutes }
                     Text("🌅 아침 준비 · ${normalTotal}분", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("씻기·식사처럼 집을 나서기 전에 할 일을 더하면, 이 경로의 집 나설 시각에서 거꾸로 계산해 기상 시각을 정해요.",
+                    Text("씻기·식사처럼 나서기 전에 할 일을 더하면, 이 경로의 나서야 할 시각에서 거꾸로 계산해 기상 시각을 정해요.",
                         fontSize = 12.sp, color = AppColors.TextSecondary)
                     items.forEachIndexed { i, item ->
                         val shown = if (item.isWeather) item.minutes else eff.firstOrNull { it.id == item.id }?.minutes ?: item.minutes
@@ -475,14 +475,14 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                     if (learned != null) {
                         val diff = learned - vm.prepOf(draft).filterNot { it.isWeather }.sumOf { it.minutes }
                         Text(
-                            "🤖 최근 ${vm.prepSampleCount}번 아침 기록: 일어나서 집을 나서기까지 실제 ${learned}분" +
+                            "🤖 최근 ${vm.prepSampleCount}번 아침 기록: 일어나서 나서기까지 실제 ${learned}분" +
                                 when { diff > 2 -> " (계획보다 ${diff}분 더 걸려요)"; diff < -2 -> " (계획보다 ${-diff}분 빨라요)"; else -> " (계획과 비슷해요)" },
                             fontSize = 13.sp, color = AppColors.TextPrimary,
                         )
                         ToggleRow("기록에 맞춰 자동 조정", "평소 항목 시간을 실제 습관 비율대로 늘이거나 줄여요 (날씨 항목은 그대로)", vm.autoPrep) { vm.changeAutoPrep(it) }
                     } else {
                         Text(
-                            "🤖 아침 기록 ${vm.prepSampleCount}/3번 · 기상 알람에서 '일어났어요'를 누르고 추적을 시작해 집을 나서면, 3번째부터 실제 준비 시간에 맞춰 자동 조정해요.",
+                            "🤖 아침 기록 ${vm.prepSampleCount}/3번 · 기상 알람에서 '일어났어요'를 누르고 추적을 시작해 나서면, 3번째부터 실제 준비 시간에 맞춰 자동 조정해요.",
                             fontSize = 12.sp, color = AppColors.TextSecondary,
                         )
                     }
