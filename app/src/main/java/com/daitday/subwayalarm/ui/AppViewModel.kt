@@ -682,7 +682,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val loose = prefs.alarms.filter { it.favoriteId == null }
         if (loose.isEmpty()) return
         var favId = favoriteForCurrent()?.id
-        if (favId == null && plan.legs.isNotEmpty()) {
+        val anyMatch = loose.all { a -> favorites.any { (a.name.isNotBlank() && it.title == a.name) || (it.targetMinute != null && it.targetMinute == a.targetMinute) } }
+        if (favId == null && !anyMatch && plan.legs.isNotEmpty()) {
             val now = System.currentTimeMillis()
             val f = Favorite(
                 now, loose.first().name.ifBlank { "알람 경로" }.take(20), "", "", plan = plan, starred = false, savedAt = now,
@@ -693,10 +694,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             prefs.saveFavorites(favorites)
             favId = f.id
         }
-        if (favId == null) return
-        prefs.alarms = prefs.alarms.map { if (it.favoriteId == null) it.copy(favoriteId = favId) else it }
+        // 알람마다 가장 맞는 저장 경로: 이름이 같은 경로 → 약속 시각이 같은 경로 → 지금 경로
+        fun bestFor(a: com.daitday.subwayalarm.data.AlarmItem): Long? =
+            favorites.firstOrNull { a.name.isNotBlank() && it.title == a.name }?.id
+                ?: favorites.firstOrNull { it.targetMinute != null && it.targetMinute == a.targetMinute }?.id
+                ?: favId
+        prefs.alarms = prefs.alarms.map { if (it.favoriteId == null) it.copy(favoriteId = bestFor(it)) else it }
         alarms = prefs.alarms
-        message = "⏰ 알람을 경로별로 바꿨어요 · 기존 알람은 '${favorites.first { it.id == favId }.title}' 경로에 붙였어요"
+        val names = alarms.filter { a -> loose.any { it.id == a.id } }.joinToString { a -> "'${a.name.ifBlank { "알람" }}'→'${planNameFor(a)}'" }
+        message = "⏰ 알람을 경로별로 바꿨어요 · $names · 다르면 알람에서 경로를 바꿔 주세요"
     }
 
     private fun bufferFor(a: com.daitday.subwayalarm.data.AlarmItem): Int = favFor(a)?.bufferMin ?: bufferMinutes
