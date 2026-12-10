@@ -111,7 +111,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = draft ?: return
         val saved = favoriteForCurrent()   // 편집 전 경로와 같은 저장 경로
         if (saved != null) {
-            favorites = favorites.map { if (it.id == saved.id) it.copy(plan = d) else it }
+            favorites = favorites.map { if (it.id == saved.id) it.copy(plan = d, savedAt = System.currentTimeMillis()) else it }
             prefs.saveFavorites(favorites)
         }
         draft = null
@@ -137,7 +137,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val saved = favoriteForCurrent()
         val now = System.currentTimeMillis()
         val clean = name.trim().take(20)
-        val fav = if (overwrite && saved != null) saved.copy(plan = d, name = clean)
+        val fav = if (overwrite && saved != null) saved.copy(plan = d, name = clean, savedAt = now)
         else Favorite(
             now, clean, "", "", plan = d, starred = saved?.starred ?: false, savedAt = now,
             // 역순(돌아오는 길)은 약속 시각이 다르니 비움, 그 밖엔 지금 약속 시각 유지

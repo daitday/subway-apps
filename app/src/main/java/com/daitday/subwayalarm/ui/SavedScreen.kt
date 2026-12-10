@@ -259,7 +259,7 @@ private fun SavedRow(
                 val meta = listOfNotNull(
                     if (hasAlarm) "⏰ 알람 있음" else null,
                     fav.targetMinute?.let { "📍 약속 %02d:%02d".format(it / 60, it % 60) },
-                    "저장 " + Instant.ofEpochMilli(fav.savedAt).atZone(ZoneId.systemDefault()).toLocalDate().let { "${it.monthValue}/${it.dayOfMonth}" },
+                    "저장 " + savedText(fav.savedAt),
                 ).joinToString(" · ")
                 Text(meta, fontSize = 12.sp, color = AppColors.TextSecondary)
                 if (auto != null) Text(
@@ -332,4 +332,12 @@ private fun AutoTrackPanel(
             ) { Text(if (count > 0) "🛰 ${count}개 자동 추적 켜기" else "경로를 고르세요", fontWeight = FontWeight.Bold) }
         }
     }
+}
+
+
+/** 저장 시각: 올해면 '12/10 18:41', 아니면 '2025/12/10 18:41' */
+private fun savedText(ms: Long): String {
+    val t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+    val time = "%d/%d %02d:%02d".format(t.monthValue, t.dayOfMonth, t.hour, t.minute)
+    return if (t.year == java.time.LocalDate.now().year) time else "${t.year}/$time"
 }
