@@ -92,6 +92,8 @@ object Notifications {
         try { NotificationManagerCompat.from(context).notify(ID_SCHEDULE, n) } catch (_: SecurityException) {}
     }
 
+    const val EXTRA_STOP_ALARM = "stopAlarm"
+
     fun alert(context: Context, title: String, text: String, arrival: Boolean) {
         if (!canPost(context)) return
         val builder = NotificationCompat.Builder(context, CH_ALERT)
@@ -107,7 +109,15 @@ object Notifications {
                 context, 2, Intent(context, AlarmStopReceiver::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            builder.addAction(0, "알람 끄기", stopAlarm).setDeleteIntent(stopAlarm)
+            // 알림을 눌러도(앱 열기) 알람을 끔 — 예전엔 눌러서 지우면 진동이 계속됐음
+            val openAndStop = PendingIntent.getActivity(
+                context, 3,
+                Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    .putExtra(EXTRA_STOP_ALARM, true),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.setContentIntent(openAndStop).addAction(0, "알람 끄기", stopAlarm).setDeleteIntent(stopAlarm)
         }
         try {
             NotificationManagerCompat.from(context).notify(if (arrival) ID_ARRIVAL else ID_ALERT, builder.build())

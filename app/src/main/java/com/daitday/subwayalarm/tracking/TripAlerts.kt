@@ -38,9 +38,11 @@ object TripAlerts {
         Notifications.alert(context, "$target 도착!", "지금 내리세요. 알림을 눌러 알람을 끌 수 있어요.", arrival = true)
         if (voiceOn(context, sound)) {
             AlarmPlayer.short(context, false)
+            val gen = AlarmPlayer.generation
             Voice.speak(
                 context, "${place(target, unit)}에 도착했습니다. 지금 내리세요.",
-                onDone = { AlarmPlayer.arrival(context, sound) },
+                // 말하는 동안 알림을 지우거나 끄기를 눌렀으면 알람을 다시 울리지 않음
+                onDone = { if (AlarmPlayer.generation == gen) AlarmPlayer.arrival(context, sound) },
             )
         } else AlarmPlayer.arrival(context, sound)
     }

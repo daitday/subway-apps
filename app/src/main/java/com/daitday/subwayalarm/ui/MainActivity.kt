@@ -100,6 +100,10 @@ class MainActivity : ComponentActivity() {
 
     /** 즐겨찾기 알림에서 열린 경우 자동 추적 시작 예약 */
     private fun handleIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.daitday.subwayalarm.tracking.Notifications.EXTRA_STOP_ALARM, false) == true) {
+            com.daitday.subwayalarm.tracking.AlarmPlayer.stop(this)
+            intent.removeExtra(com.daitday.subwayalarm.tracking.Notifications.EXTRA_STOP_ALARM)
+        }
         if (intent?.getBooleanExtra(DepartureAlarm.EXTRA_START_PLAN, false) == true) {
             intent.getLongExtra(DepartureAlarm.EXTRA_ALARM_ID, -1).takeIf { it >= 0 }?.let { vm.pendingAlarmId = it }
             vm.pendingStartPlan = true

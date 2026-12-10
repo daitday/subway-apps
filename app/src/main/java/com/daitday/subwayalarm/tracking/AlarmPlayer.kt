@@ -80,7 +80,12 @@ object AlarmPlayer {
         handler.postDelayed(stopRunnable, maxMs)
     }
 
+    /** 알람을 끌 때마다 1씩 증가. 음성 안내가 끝난 뒤 울리기로 한 알람이 '이미 꺼졌는지' 확인용 */
+    @Volatile var generation = 0
+        private set
+
     fun stop(context: Context) {
+        generation++
         Voice.stop()
         stopInternal(context)
         NotificationManagerCompat.from(context).cancel(Notifications.ID_ARRIVAL)
@@ -90,6 +95,7 @@ object AlarmPlayer {
 
     /** 소리·진동만 멈춤 (울림 서비스가 끝날 때) */
     fun silence(context: Context) {
+        generation++
         stopInternal(context)
         TrackingState.update { it.copy(alarmRinging = false) }
     }
