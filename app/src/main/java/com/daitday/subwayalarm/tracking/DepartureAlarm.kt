@@ -28,6 +28,10 @@ object DepartureAlarm {
     const val STAGE_WAKE = 3
     /** 알림 없는 단계: 출발 알림이 꺼진 알람의 다음 회차 예약 */
     const val STAGE_RESCHEDULE = 4
+    /** 날씨 확인 (출발 날 새벽: 기상 예정 시각보다 일찍) */
+    const val STAGE_WEATHER = 5
+    /** 날씨 확인 (전날 밤 9시: 새벽에 인터넷이 안 될 때를 대비) */
+    const val STAGE_WEATHER_EVE = 6
     /** 준비 단계 i 시작 = STAGE_STEP_BASE + i */
     const val STAGE_STEP_BASE = 20
     private const val MAX_STEPS = 10
@@ -124,7 +128,6 @@ object DepartureAlarm {
     fun schedule(context: Context) {
         cancelAll(context)
         val prefs = Prefs(context)
-        val routine = prefs.effectiveRoutine().take(MAX_STEPS)
         val now = LocalDateTime.now()
         val zone = ZoneId.systemDefault()
         val codes = HashSet<Int>()
@@ -134,7 +137,10 @@ object DepartureAlarm {
             if (!a.enabled || !a.hasTarget || (!a.wakeOn && !a.departOn)) continue
             val leave = nextLeave(a, now) ?: continue
             val leaveMs = leave.atZone(zone).toInstant().toEpochMilli()
-            val wakeAt = leave.minusMinutes(a.routineMin.toLong())
+            // 이 알람의 준비 항목(씻기·식사…) + 그날 비·눈이면 날씨 항목만큼 더 일찍
+            val routine = prepFor(prefs, a).take(MAX_STEPS)
+            val weatherExtra = Weather.extraFor(context, a, leave.toLocalDate())
+            val wakeAt = leave.minusMinutes((routine.sumOf { it.minutes } + weatherExtra).toLong())
             val stages = buildList {
                 if (a.wakeOn) {
                     add(STAGE_WAKE to wakeAt)
@@ -142,6 +148,12 @@ object DepartureAlarm {
                     routine.forEachIndexed { i, item ->
                         if (i > 0) add(STAGE_STEP_BASE + i to t)
                         t = t.plusMinutes(item.minutes.toLong())
+                    }
+                    // 날씨 확인: 기상(날씨로 최대한 당겨진 경우)보다 1시간 반 일찍, 그리고 전날 밤 9시
+                    if (a.hasWeather) {
+                        val earliest = leave.minusMinutes((routine.sumOf { it.minutes } + maxOf(a.rainMin, a.snowMin)).toLong())
+                        add(STAGE_WEATHER to earliest.minusMinutes(90))
+                        add(STAGE_WEATHER_EVE to leave.toLocalDate().minusDays(1).atTime(21, 0))
                     }
                 }
                 if (a.departOn) {
@@ -182,6 +194,9 @@ object DepartureAlarm {
         schedule(context)
     }
 
+    /** 알람의 평소 준비 항목 (날씨 항목 빼고, 아침 기록 비율 적용) */
+    fun prepFor(prefs: Prefs, a: AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> = prefs.effectivePrep(a.prep ?: prefs.routine)
+
     internal fun onFire(context: Context, alarmId: Long, stage: Int, leaveAt: Long) {
         val prefs = Prefs(context)
         if (alarmId == TEST_ALARM_ID) return
@@ -193,10 +208,12 @@ object DepartureAlarm {
         val boardClock = AlarmItem.hhmm(a.boardMinuteFor(BoardLog.isWeekend(leaveZ.toLocalDate())))
         val clock = "%02d:%02d".format(leave.hour, leave.minute)
         val target = AlarmItem.hhmm(a.targetMinute)
-        val routine = prefs.effectiveRoutine()
+        val routine = prepFor(prefs, a)
         val label = a.name.ifBlank { "약속" }
+        val weather = prefs.weatherFor(a.id)?.takeIf { it.day == leaveZ.toLocalDate().toEpochDay() && it.extraMin > 0 }
         val (title, text) = when {
             stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
+                weather?.let { append("${it.note} → ${it.extraMin}분 일찍 깨웠어요 · ") }
                 if (a.firstRide.isNotEmpty()) append("$boardClock ${a.firstRide} 탑승 · ")
                 append("$clock 집 나서기 · $target $label")
                 routine.firstOrNull()?.let { append(" · 먼저 ${it.emoji} ${it.label} ${it.minutes}분") }
@@ -283,6 +300,18 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
             )
             return
         }
-        DepartureAlarm.onFire(context, id, intent.getIntExtra("stage", DepartureAlarm.STAGE_LEAVE), intent.getLongExtra("leaveAt", 0))
+        val stage = intent.getIntExtra("stage", DepartureAlarm.STAGE_LEAVE)
+        if (stage == DepartureAlarm.STAGE_WEATHER || stage == DepartureAlarm.STAGE_WEATHER_EVE) {
+            // 날씨 확인은 인터넷이 필요해서 잠깐 백그라운드로: 결과에 맞춰 기상 시각을 다시 예약
+            val pending = goAsync()
+            Thread {
+                try {
+                    Prefs(context).alarms.firstOrNull { it.id == id }?.let { Weather.checkAlarm(context, AlarmItem.withLearning(context, it)) }
+                    DepartureAlarm.schedule(context)
+                } finally { pending.finish() }
+            }.start()
+            return
+        }
+        DepartureAlarm.onFire(context, id, stage, intent.getLongExtra("leaveAt", 0))
     }
 }

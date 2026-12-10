@@ -35,6 +35,11 @@ data class AlarmItem(
     val firstRide: String = "",
     /** 첫 승차 정류장/역 */
     val firstStop: String = "",
+    /** 이 알람의 아침 준비 항목 (씻기·식사·날씨…). null이면 예전처럼 공통 준비 항목 */
+    val prep: List<RoutineItem>? = null,
+    /** 첫 정류장/역 위치 (날씨 확인용) */
+    val lat: Double = 0.0,
+    val lon: Double = 0.0,
     /** 첫 수단이 버스면 탑승 기록 키 (지하철이면 빈 값) */
     val boardKey: String = "",
     /** 탑승 기록으로 배운 평일/주말 버스 시각 (하루 중 분, -1 기록 없음, -2 기록된 버스로는 늦음) */
@@ -74,6 +79,18 @@ data class AlarmItem(
     /** 첫 수단을 탈 시각(하루 중 분) */
     val boardMinute: Int get() = boardMinuteFor(primaryWeekend)
 
+    /** 비 오는 날 / 눈 오는 날 더 일찍 일어날 분 (준비 항목의 날씨 항목 합) */
+    val rainMin: Int get() = prep.orEmpty().filter { it.cond == RoutineItem.COND_RAIN }.sumOf { it.minutes }
+    val snowMin: Int get() = prep.orEmpty().filter { it.cond == RoutineItem.COND_SNOW }.sumOf { it.minutes }
+    val hasWeather: Boolean get() = rainMin > 0 || snowMin > 0
+
+    /** 날씨에 따라 더할 분: 눈이면 눈 항목(없으면 비 항목), 비면 비 항목 */
+    fun weatherExtra(kind: String): Int = when (kind) {
+        RoutineItem.COND_SNOW -> if (snowMin > 0) snowMin else rainMin
+        RoutineItem.COND_RAIN -> rainMin
+        else -> 0
+    }
+
     /** 나갈 시각(하루 중 분, 0~1439) */
     val leaveMinute: Int get() = leaveMinuteFor(primaryWeekend)
     /** 일어날 시각(하루 중 분) */
@@ -94,6 +111,8 @@ data class AlarmItem(
         .put("offset", offsetSec).put("routine", routineMin).put("summary", summary)
         .put("hasTarget", hasTarget).put("homeWalk", homeWalkSec).put("firstWait", firstWaitSec)
         .put("firstRide", firstRide).put("firstStop", firstStop).put("boardKey", boardKey)
+        .put("lat", lat).put("lon", lon)
+        .apply { prep?.let { put("prep", org.json.JSONArray(RoutineItem.listToJson(it))) } }
 
     companion object {
         fun fromJson(o: JSONObject) = AlarmItem(
@@ -117,6 +136,8 @@ data class AlarmItem(
             firstRide = o.optString("firstRide"),
             firstStop = o.optString("firstStop"),
             boardKey = o.optString("boardKey"),
+            lat = o.optDouble("lat", 0.0), lon = o.optDouble("lon", 0.0),
+            prep = o.optJSONArray("prep")?.let { RoutineItem.listFromJson(it.toString()) },
         )
 
         fun listToJson(list: List<AlarmItem>): String = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()

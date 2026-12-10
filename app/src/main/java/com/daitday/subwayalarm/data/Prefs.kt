@@ -273,13 +273,33 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("autoPrep", v).apply()
 
     /** 실제로 쓰는 준비 루틴: 자동 조정이 켜져 있고 기록이 있으면 비율대로 늘이거나 줄임 */
-    fun effectiveRoutine(): List<RoutineItem> {
-        val base = routine
+    fun effectiveRoutine(): List<RoutineItem> = effectivePrep(routine)
+
+    /**
+     * 날씨 항목을 뺀 평소 준비 항목에, 실제 아침 기록 비율을 적용 (자동 조정이 켜져 있고 기록이 3번 이상일 때).
+     */
+    fun effectivePrep(items: List<RoutineItem>): List<RoutineItem> {
+        val base = items.filterNot { it.isWeather }
         val learned = learnedPrepMinutes()
         val total = base.sumOf { it.minutes }
         if (!autoPrep || learned == null || total <= 0) return base
         val k = learned.toDouble() / total
         return base.map { it.copy(minutes = Math.round(it.minutes * k).toInt().coerceAtLeast(1)) }
+    }
+
+    /** 날씨 확인 결과 (알람별): 그날 비·눈이면 더 일찍 깨움 */
+    data class WeatherCheck(val day: Long, val kind: String, val extraMin: Int, val note: String, val checkedAt: Long)
+
+    fun weatherFor(alarmId: Long): WeatherCheck? = runCatching {
+        val o = org.json.JSONObject(sp.getString("weather_$alarmId", null) ?: return null)
+        WeatherCheck(o.getLong("day"), o.optString("kind"), o.optInt("extra"), o.optString("note"), o.optLong("at"))
+    }.getOrNull()
+
+    fun saveWeather(alarmId: Long, w: WeatherCheck) {
+        sp.edit().putString(
+            "weather_$alarmId",
+            org.json.JSONObject().put("day", w.day).put("kind", w.kind).put("extra", w.extraMin).put("note", w.note).put("at", w.checkedAt).toString(),
+        ).apply()
     }
 
     fun favorites(): List<Favorite> = Favorite.listFromJson(sp.getString("favorites", null))

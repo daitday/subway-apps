@@ -630,8 +630,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             hasTarget = target != null,
             bufferMin = bufferFor(a),
             offsetSec = b.totalSeconds(legMinutes),
-            routineMin = effectivePrepMinutes,
+            routineMin = run { prepTick; autoPrep; prefs.effectivePrep(a.prep ?: routine).sumOf { it.minutes } },
             summary = p.summary(),
+            lat = b.route?.stops?.firstOrNull()?.station?.lat ?: a.lat,
+            lon = b.route?.stops?.firstOrNull()?.station?.lon ?: a.lon,
             homeWalkSec = b.homeWalkSeconds(legMinutes),
             firstWaitSec = firstWait?.let { b.itemSeconds(it, legMinutes) } ?: 0,
             firstRide = firstRide?.let { if (it.isBus) it.label else "지하철 " + (b.route?.stops?.getOrNull(it.start)?.line?.name ?: "") }?.trim() ?: "",
@@ -779,8 +781,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // 지금 내 경로가 저장된 경로와 같으면 그 저장 경로를 씀
             favoriteId = favoriteForCurrent()?.id,
             sound = wakeSound, soundName = wakeSoundName,
+            // 준비 항목은 알람마다: 처음엔 기본(씻기·옷 입기)에서 시작
+            prep = routine.map { it.copy(id = com.daitday.subwayalarm.data.PlanLeg.newId()) },
         )
     )
+
+    // ---- 알람 준비 항목 (편집 중인 알람에만 적용, [저장]으로 확정) ----
+    /** 이 알람의 준비 항목 (예전 알람이면 공통 항목에서 시작) */
+    fun prepOf(a: com.daitday.subwayalarm.data.AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> = a.prep ?: routine
+
+    /** 화면 표시용: 평소 항목에 아침 기록 비율을 적용한 분 */
+    fun effectivePrepOf(a: com.daitday.subwayalarm.data.AlarmItem): List<com.daitday.subwayalarm.data.RoutineItem> {
+        prepTick; autoPrep
+        return prefs.effectivePrep(prepOf(a))
+    }
+
+    /** 날씨 확인 결과 (화면 표시용) */
+    var weatherTick by mutableStateOf(0)
+        private set
+    fun weatherOf(a: com.daitday.subwayalarm.data.AlarmItem): com.daitday.subwayalarm.data.Prefs.WeatherCheck? { weatherTick; return prefs.weatherFor(a.id) }
+
+    /** 편집 중인 알람의 출발 날 날씨를 지금 확인 (인터넷) */
+    fun refreshWeather(a: com.daitday.subwayalarm.data.AlarmItem) {
+        if (!a.hasWeather || !a.hasTarget) return
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.daitday.subwayalarm.tracking.Weather.checkAlarm(getApplication(), a)
+            }
+            weatherTick++
+            if (alarms.any { it.id == a.id }) DepartureAlarm.schedule(getApplication<Application>())
+        }
+    }
+
+    /** 알람 목록을 볼 때: 날씨 항목이 있는 알람들 날씨 새로 확인 */
+    fun refreshAllWeather() { alarms.filter { it.enabled && it.hasWeather }.forEach { refreshWeather(it) } }
 
     /** 저장: 있으면 바꾸고 없으면 추가. @return 다음 알람 안내 문구 */
     fun saveAlarm(a: com.daitday.subwayalarm.data.AlarmItem): String {

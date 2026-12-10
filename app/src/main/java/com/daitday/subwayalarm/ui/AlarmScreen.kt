@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,7 +86,7 @@ fun AlarmListScreen(vm: AppViewModel, onBack: () -> Unit, onEdit: (Long?) -> Uni
             }
             AlarmHealthCard(vm)
             // 새 아침 기록 반영 (화면에 돌아올 때마다)
-            androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.refreshPrepLearning() }
+            androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { vm.refreshPrepLearning(); vm.refreshAllWeather() }
             if (vm.alarms.isEmpty()) {
                 Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("알람이 없어요", fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -198,10 +199,14 @@ private fun AlarmRow(vm: AppViewModel, a: AlarmItem, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
+            // 날씨(비·눈) 예보로 더 일찍 깨우는 경우 반영
+            val w = vm.weatherOf(a)?.takeIf { a.hasWeather && it.day == com.daitday.subwayalarm.tracking.DepartureAlarm.nextLeave(a)?.toLocalDate()?.toEpochDay() }
+            val wExtra = w?.let { a.weatherExtra(it.kind) } ?: 0
             Text(
-                if (a.wakeOn) ampm(a.wakeMinute) else ampm(a.leaveMinute),
+                if (a.wakeOn) ampm(Math.floorMod(a.wakeMinute - wExtra, 24 * 60)) else ampm(a.leaveMinute),
                 fontSize = 30.sp, fontWeight = FontWeight.Bold, color = dim,
             )
+            if (a.wakeOn && wExtra > 0) Text("${w!!.note} → ${wExtra}분 일찍", fontSize = 13.sp, color = AppColors.Lavender)
             Text(
                 if (!a.hasTarget) "⚠ 경로에 약속 시각이 없어요"
                 else (if (a.wakeOn) "⏰ 기상" else "🏠 출발") +
@@ -306,11 +311,17 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         Text("경로의 '시간 계획'에서 도착 목표(약속) 시각을 정하면 알람 시각이 자동으로 계산돼요.", fontSize = 13.sp, color = AppColors.TextSecondary)
                     } else {
                         Text("이 경로로 약속에 늦지 않으려면", fontSize = 13.sp, color = AppColors.TextSecondary)
-                        CalcRow("⏰", "일어나기", calc.wakeMinute, strong = true, off = !draft.wakeOn)
-                        var t = calc.wakeMinute
-                        vm.effectiveRoutine.forEach { item ->
+                        val w = vm.weatherOf(draft)?.takeIf { calc.hasWeather }
+                        val wExtra = w?.let { calc.weatherExtra(it.kind) } ?: 0
+                        val wakeShown = Math.floorMod(calc.wakeMinute - wExtra, 24 * 60)
+                        CalcRow("⏰", "일어나기", wakeShown, strong = true, off = !draft.wakeOn)
+                        var t = wakeShown
+                        vm.effectivePrepOf(draft).forEach { item ->
                             CalcRow(item.emoji, "${item.label} ${item.minutes}분", t, small = true)
                             t += item.minutes
+                        }
+                        if (wExtra > 0) {
+                            CalcRow("🌂", "${w!!.note} 여유 ${wExtra}분", t, small = true)
                         }
                         CalcRow("🏠", "집에서 나가기", calc.leaveMinute, strong = true)
                         if (calc.firstRide.isNotEmpty()) {
@@ -369,53 +380,95 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                     }
                 }
 
-                // ⑤ 아침 준비: 내 기록으로 스마트 추정
+                // ⑤ 아침 준비 항목: 경로처럼 [+]로 추가 → 기상 시각 자동 계산
                 EditSection {
-                    Text("🌅 아침 준비 · ${vm.effectivePrepMinutes}분", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    val learned = vm.learnedPrepMinutes
-                    val planned = vm.routineMinutes
-                    if (learned != null) {
-                        val diff = learned - planned
-                        Text(
-                            "🤖 최근 ${vm.prepSampleCount}번 아침 기록: 일어나서 집을 나서기까지 실제 ${learned}분" +
-                                when { diff > 2 -> " (계획보다 ${diff}분 더 걸려요)"; diff < -2 -> " (계획보다 ${-diff}분 빨라요)"; else -> " (계획과 비슷해요)" },
-                            fontSize = 13.sp, color = AppColors.TextPrimary,
-                        )
-                        ToggleRow("기록에 맞춰 자동 조정", "씻기·옷 입기 시간을 실제 습관 비율대로 늘이거나 줄여요", vm.autoPrep) { vm.changeAutoPrep(it) }
-                    } else {
-                        Text(
-                            "🤖 아침 기록이 ${vm.prepSampleCount}/3번 모였어요. 기상 알람에서 '일어났어요'를 누르고 추적을 시작해 집을 나서면, 3번째부터 내 실제 준비 시간에 맞춰 자동으로 조정해요.",
-                            fontSize = 13.sp, color = AppColors.TextSecondary,
-                        )
-                    }
-                    Text("준비 항목 (모든 알람 공통, 바로 적용)", fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 4.dp))
-                    vm.routine.forEachIndexed { i, item ->
-                        val eff = vm.effectiveRoutine.getOrNull(i)?.minutes ?: item.minutes
+                    val items = vm.prepOf(draft)
+                    val eff = vm.effectivePrepOf(draft)
+                    val normalTotal = eff.sumOf { it.minutes }
+                    Text("🌅 아침 준비 · ${normalTotal}분", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("씻기·식사처럼 집을 나서기 전에 할 일을 더하면, 이 경로의 집 나설 시각에서 거꾸로 계산해 기상 시각을 정해요.",
+                        fontSize = 12.sp, color = AppColors.TextSecondary)
+                    items.forEachIndexed { i, item ->
+                        val shown = if (item.isWeather) item.minutes else eff.firstOrNull { it.id == item.id }?.minutes ?: item.minutes
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .border(BorderStroke(1.dp, AppColors.Button), RoundedCornerShape(14.dp))
+                                .border(BorderStroke(1.dp, if (item.isWeather) Color(0xFF5C8DD6) else AppColors.Button), RoundedCornerShape(14.dp))
                                 .clickable { editingRoutine = item }
                                 .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(item.emoji, fontSize = 18.sp, modifier = Modifier.width(32.dp))
-                            Text(item.label, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.label, fontSize = 15.sp)
+                                if (item.isWeather) Text("그날 ${if (item.cond == RoutineItem.COND_SNOW) "눈" else "비"} 예보면 더 일찍", fontSize = 11.sp, color = AppColors.TextSecondary)
+                            }
                             Text(
-                                if (eff != item.minutes) "${item.minutes}→${eff}분" else "${item.minutes}분",
+                                when {
+                                    item.isWeather -> "+${item.minutes}분"
+                                    shown != item.minutes -> "${item.minutes}→${shown}분"
+                                    else -> "${item.minutes}분"
+                                },
                                 fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                color = if (eff != item.minutes) Color(0xFFFFC947) else AppColors.TextPrimary,
+                                color = if (!item.isWeather && shown != item.minutes) Color(0xFFFFC947) else AppColors.TextPrimary,
                             )
-                            IconButton(onClick = { vm.moveRoutine(item.id, -1) }, enabled = i > 0, modifier = Modifier.size(32.dp)) {
+                            IconButton(onClick = {
+                                val l = items.toMutableList(); if (i > 0) { l.add(i - 1, l.removeAt(i)); draft = draft.copy(prep = l) }
+                            }, enabled = i > 0, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Default.KeyboardArrowUp, "위로", tint = if (i > 0) AppColors.TextSecondary else AppColors.Passed)
                             }
-                            IconButton(onClick = { vm.removeRoutine(item.id) }, modifier = Modifier.size(32.dp)) {
+                            IconButton(onClick = { draft = draft.copy(prep = items.filterNot { it.id == item.id }) }, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Default.Close, "삭제", tint = AppColors.TextSecondary)
                             }
                         }
                     }
-                    OutlinedButton(onClick = { addingRoutine = true }, border = BorderStroke(1.dp, AppColors.Outline)) {
-                        Text("+ 준비 항목 추가", color = AppColors.TextPrimary)
+                    // [+] 빠른 추가: 누르면 바로 들어가고, 눌러서 시간 바꾸기
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        RoutineItem.quickAdd.forEach { p ->
+                            val exists = p.cond.isNotEmpty() && items.any { it.cond == p.cond }
+                            OutlinedButton(
+                                onClick = { draft = draft.copy(prep = items + RoutineItem.from(p)) },
+                                enabled = !exists,
+                                border = BorderStroke(1.dp, if (p.cond.isNotEmpty()) Color(0xFF5C8DD6) else AppColors.Outline),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) { Text("+ ${p.emoji} ${p.label}" + if (p.cond.isNotEmpty()) " ${p.minutes}분" else "", color = AppColors.TextPrimary, fontSize = 13.sp) }
+                        }
+                        OutlinedButton(
+                            onClick = { addingRoutine = true }, border = BorderStroke(1.dp, AppColors.Outline),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) { Text("+ ✏️ 직접", color = AppColors.TextPrimary, fontSize = 13.sp) }
+                    }
+                    // 날씨 확인 결과
+                    if (calc.hasWeather) {
+                        val w = vm.weatherOf(draft)
+                        LaunchedEffect(draft.prep, calc.leaveMinute) { vm.refreshWeather(calc) }
+                        Text(
+                            when {
+                                w == null -> "🌤 출발 날 날씨를 확인하는 중… (전날 밤 9시와 새벽에 다시 확인해요)"
+                                calc.weatherExtra(w.kind) > 0 -> "${w.note} → 이번엔 ${calc.weatherExtra(w.kind)}분 일찍 깨워요"
+                                else -> "${w.note} → 평소대로 깨워요"
+                            },
+                            fontSize = 13.sp, color = AppColors.Lavender,
+                        )
+                    }
+                    // 실제 아침 기록으로 자동 조정
+                    val learned = vm.learnedPrepMinutes
+                    if (learned != null) {
+                        val diff = learned - vm.prepOf(draft).filterNot { it.isWeather }.sumOf { it.minutes }
+                        Text(
+                            "🤖 최근 ${vm.prepSampleCount}번 아침 기록: 일어나서 집을 나서기까지 실제 ${learned}분" +
+                                when { diff > 2 -> " (계획보다 ${diff}분 더 걸려요)"; diff < -2 -> " (계획보다 ${-diff}분 빨라요)"; else -> " (계획과 비슷해요)" },
+                            fontSize = 13.sp, color = AppColors.TextPrimary,
+                        )
+                        ToggleRow("기록에 맞춰 자동 조정", "평소 항목 시간을 실제 습관 비율대로 늘이거나 줄여요 (날씨 항목은 그대로)", vm.autoPrep) { vm.changeAutoPrep(it) }
+                    } else {
+                        Text(
+                            "🤖 아침 기록 ${vm.prepSampleCount}/3번 · 기상 알람에서 '일어났어요'를 누르고 추적을 시작해 집을 나서면, 3번째부터 실제 준비 시간에 맞춰 자동 조정해요.",
+                            fontSize = 12.sp, color = AppColors.TextSecondary,
+                        )
                     }
                 }
 
@@ -497,16 +550,21 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
         )
     }
     editingRoutine?.let { item ->
-        WalkDialog(
-            initialLabel = item.label, initialMinutes = item.minutes,
-            title = "${item.emoji} 준비 항목", labelHint = "이름 (예: 씻기)",
-            onSave = { label, min -> vm.updateRoutine(item.id, label.ifBlank { item.label }, min); editingRoutine = null },
+        PrepMinutesDialog(
+            item = item,
+            onSave = { label, min ->
+                draft = draft.copy(prep = vm.prepOf(draft).map { if (it.id == item.id) it.copy(label = label.ifBlank { item.label }, minutes = min) else it })
+                editingRoutine = null
+            },
             onDismiss = { editingRoutine = null },
         )
     }
     if (addingRoutine) {
         RoutineAddDialog(
-            onAdd = { emoji, label, min -> vm.addRoutine(emoji, label, min); addingRoutine = false },
+            onAdd = { emoji, label, min ->
+                draft = draft.copy(prep = vm.prepOf(draft) + RoutineItem(com.daitday.subwayalarm.data.PlanLeg.newId(), emoji, label, min))
+                addingRoutine = false
+            },
             onDismiss = { addingRoutine = false },
         )
     }
@@ -586,4 +644,41 @@ private fun PlanChoice(title: String, subtitle: String, selected: Boolean, onCli
             Text(subtitle, fontSize = 12.sp, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
+}
+
+
+/** 준비 항목 시간 고르기: 자주 쓰는 분을 바로 누르거나 직접 입력 */
+@Composable
+private fun PrepMinutesDialog(item: RoutineItem, onSave: (String, Int) -> Unit, onDismiss: () -> Unit) {
+    var label by remember { mutableStateOf(item.label) }
+    var text by remember { mutableStateOf(item.minutes.toString()) }
+    val minutes = text.toIntOrNull()?.takeIf { it in 1..240 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${item.emoji} ${item.label}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item.isWeather) Text(
+                    "${if (item.cond == RoutineItem.COND_SNOW) "눈" else "비"} 예보가 있는 날만 이만큼 더 일찍 깨워요.",
+                    fontSize = 13.sp, color = AppColors.TextSecondary,
+                )
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(5, 10, 15, 20, 30, 45, 60).forEach { m ->
+                        FilterChip(selected = minutes == m, onClick = { text = m.toString() }, label = { Text("${m}분") })
+                    }
+                }
+                OutlinedTextField(
+                    value = text, onValueChange = { v -> text = v.filter { it.isDigit() }.take(3) },
+                    label = { Text("직접 입력") }, singleLine = true, suffix = { Text("분") },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (!item.isWeather) OutlinedTextField(
+                    value = label, onValueChange = { label = it.take(15) }, label = { Text("이름") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(label.trim(), minutes ?: item.minutes) }, enabled = minutes != null) { Text("확인") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
 }
