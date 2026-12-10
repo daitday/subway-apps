@@ -253,9 +253,19 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
     val firstWaitItem = preItems.lastOrNull { it.kind == TimeItem.Kind.WAIT }
     val overrides = if (learnedBoard != null && firstWaitItem != null) rawOverrides + (firstWaitItem.key to BoardLog.MARGIN_MIN) else rawOverrides
     val total = built.totalSeconds(overrides)
-    val start: LocalTime = if (learnedBoard != null) {
+    // 계산상 '나서야 할' 시각과 그때 나서면 도착하는 🎯 목표
+    val startNeed: LocalTime = if (learnedBoard != null) {
         LocalTime.of(learnedBoard / 60, learnedBoard % 60).minusSeconds(preItems.sumOf { built.itemSeconds(it, overrides) }.toLong())
     } else start0
+    val arriveGoal = startNeed.plusSeconds(total.toLong())
+    // 나설 수 있는 시각(퇴근 등 + 보통 늦어지는 분)이 더 늦으면 그 시각부터 다시 계산: 탈 시각·시간표·도착이 모두 갱신
+    val readyLate: Int = if (byArrival && vm.planReady >= 0) {
+        var d = vm.planReady + vm.planReadyDelay - (startNeed.hour * 60 + startNeed.minute)
+        if (d > 720) d -= 1440
+        if (d < -720) d += 1440
+        d.coerceAtLeast(0)
+    } else 0
+    val start: LocalTime = startNeed.plusMinutes(readyLate.toLong())
     val arrive = start.plusSeconds(total.toLong())
     var picking by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<TimeItem?>(null) }
@@ -311,11 +321,29 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                     Text("${firstRide.detail.substringBefore(" →")}에서", fontSize = 13.sp, color = AppColors.TextSecondary)
                     if (firstRide.isBus && boardLearn != null) BoardSourceNote(boardLearn)
                 }
-                Text("🚪 ${hhmm(start)}까지 나서야 해요", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (readyLate > 0) {
+                    Text(
+                        "🚪 ${hhmm(start)}에 나서요 (${hhmm(LocalTime.of(vm.planReady / 60, vm.planReady % 60))}" +
+                            (if (vm.planReadyDelay > 0) " +${vm.planReadyDelay}분" else "") + "부터 가능)",
+                        fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                    )
+                    Text("원래는 ${hhmm(startNeed)}까지 나서야 해요", fontSize = 13.sp, color = AppColors.TextSecondary)
+                } else Text("🚪 ${hhmm(start)}까지 나서야 해요", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 if (prep > 0) Text("⏰ ${hhmm(start.minusMinutes(prep.toLong()))}에 일어나기 (준비 ${prep}분)", fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 val left = java.time.Duration.between(now, start).toMinutes()
                 val place = com.daitday.subwayalarm.data.Place.of(vm.planPlace)
-                Text(
+                if (readyLate > 0) {
+                    val spare = buffer - readyLate
+                    Text(
+                        "🏁 ${hhmm(arrive)} 도착 예상 · 🎯 목표 ${hhmm(arriveGoal)}보다 ${readyLate}분 늦음",
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D),
+                    )
+                    Text(
+                        if (spare >= 0) "📍 약속 ${hhmm(arriveGoal.plusMinutes(buffer.toLong()))}에는 ${spare}분 전 도착"
+                        else "🚨 약속 ${hhmm(arriveGoal.plusMinutes(buffer.toLong()))}에 ${-spare}분 늦어요",
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (spare >= 0) AppColors.TextSecondary else Color(0xFFFF8A80),
+                    )
+                } else Text(
                     "🎯 ${hhmm(arrive)} 도착 목표" + (if (buffer > 0) " (약속 ${buffer}분 전" + (place?.let { " · ${it.emoji} ${it.name}" } ?: "") + ")" else ""),
                     fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8BD17C),
                 )
@@ -330,7 +358,7 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         }
 
         // 언제부터 나설 수 있는지 (퇴근·수업 끝): 나서야 할 시각보다 늦으면 경고와 해결책
-        if (byArrival) ReadySection(vm, start, arrive, buffer)
+        if (byArrival) ReadySection(vm, startNeed, arriveGoal, buffer)
 
         // 아침 준비 (약속 시각 기준일 때) — 경로마다 따로: 퇴근길엔 없음
         if (byArrival && vm.effectiveRoutine.isEmpty()) {
@@ -408,11 +436,11 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f))
         Row {
             Text(hhmm(arrive), fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(50.dp))
-            Text(if (byArrival) "🎯 도착 목표" else "🏁 도착", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(if (byArrival && readyLate == 0) "🎯 도착 목표" else "🏁 도착", fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         if (byArrival) {
             Row {
-                Text(hhmm(arrive.plusMinutes(buffer.toLong())), fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(50.dp))
+                Text(hhmm(arriveGoal.plusMinutes(buffer.toLong())), fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.width(50.dp))
                 Text("📍 약속 시각 (${buffer}분 일찍 도착)", fontSize = 14.sp, color = AppColors.TextSecondary)
             }
             PlaceSection(vm, buffer)

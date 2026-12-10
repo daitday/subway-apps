@@ -39,6 +39,10 @@ data class Favorite(
     val readyMinute: Int? = null,
     /** 나설 수 있는 시각보다 보통 늦어지는 분 (예: 18:30 퇴근인데 보통 18:40에 나섬 → 10) */
     val readyDelay: Int? = null,
+    /** 시간 계획 방식: false = 나서는 시각 기준([departMinute]), true/null = 약속 시각 기준 */
+    val byArrival: Boolean? = null,
+    /** 나서는 시각 기준일 때 정한 시각(하루 중 분), null = 지금 */
+    val departMinute: Int? = null,
 ) {
     fun effectivePlan(): Plan = plan ?: Plan.fromLegacy(from, to, busBefore, bus)
 
@@ -84,6 +88,8 @@ data class Favorite(
         .put("place", place ?: JSONObject.NULL)
         .put("ready", readyMinute ?: JSONObject.NULL)
         .put("readyDelay", readyDelay ?: JSONObject.NULL)
+        .put("byArrival", byArrival ?: JSONObject.NULL)
+        .put("depart", departMinute ?: JSONObject.NULL)
         .put("prep", prep?.let { org.json.JSONArray(RoutineItem.listToJson(it)) } ?: JSONObject.NULL)
 
     companion object {
@@ -112,6 +118,8 @@ data class Favorite(
             place = if (o.isNull("place") || !o.has("place")) null else o.optString("place"),
             readyMinute = if (o.isNull("ready") || !o.has("ready")) null else o.optInt("ready"),
             readyDelay = if (o.isNull("readyDelay") || !o.has("readyDelay")) null else o.optInt("readyDelay"),
+            byArrival = if (o.isNull("byArrival") || !o.has("byArrival")) null else o.optBoolean("byArrival"),
+            departMinute = if (o.isNull("depart") || !o.has("depart")) null else o.optInt("depart"),
             prep = o.optJSONArray("prep")?.let { RoutineItem.listFromJson(it.toString()) },
         )
 

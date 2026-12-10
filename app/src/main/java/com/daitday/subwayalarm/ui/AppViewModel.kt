@@ -516,7 +516,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setPlanMode(byArrival: Boolean) {
         planByArrival = byArrival; prefs.planByArrival = byArrival
-        if (byArrival && planMinute < 0) setPlanTime(9 * 60) else rescheduleDeparture()
+        if (byArrival && planMinute < 0) setPlanTime(9 * 60) else { syncTimeToSavedRoute(); rescheduleDeparture() }
+    }
+
+    /**
+     * 하단 [💾 저장]: 시간 계획(방식·약속/나서는 시각·장소·나설 수 있는 시각)을 지금 보고 있는 저장 경로에 저장.
+     * @return 저장한 경로 이름 (저장 경로가 아니면 null → 이름 입력 창)
+     */
+    fun saveTimePlan(): String? {
+        val fav = favoriteForCurrent() ?: return null
+        syncTimeToSavedRoute()
+        rescheduleDeparture()
+        val f = favorites.firstOrNull { it.id == fav.id } ?: fav
+        fun hm(m: Int) = com.daitday.subwayalarm.data.AlarmItem.hhmm(Math.floorMod(m, 24 * 60))
+        message = "💾 '${f.title}'에 저장했어요 · " + if (planByArrival) {
+            "📍 약속 ${hm(planMinute)}" + (if (bufferMinutes > 0) " (${bufferMinutes}분 일찍)" else "") +
+                (if (planReady >= 0) " · 🏢 ${hm(planReady)}" + (if (planReadyDelay > 0) "+${planReadyDelay}분" else "") + "부터 나섬" else "") +
+                " · 알람도 다시 계산했어요"
+        } else "🚪 나서는 시각 기준 " + (if (planMinute >= 0) hm(planMinute) else "(지금)")
+        return f.title
     }
 
     fun setPlanTime(minuteOfDay: Int) {
@@ -586,13 +604,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 지금 내 경로가 저장된 경로와 같으면, 시간 계획의 약속 시각·여유를 그 저장 경로에도 반영 */
     private fun syncTimeToSavedRoute() {
-        if (!planByArrival || planMinute < 0) return
         val fav = favoriteForCurrent() ?: return
+        if (!planByArrival) {
+            // 나서는 시각 기준: 방식과 시각만 저장 (약속 시각은 그대로 두어 알람은 유지)
+            val dep = planMinute.takeIf { it >= 0 }
+            if (fav.byArrival == false && fav.departMinute == dep) return
+            val upd = fav.copy(byArrival = false, departMinute = dep)
+            favorites = favorites.map { if (it.id == fav.id) upd else it }
+            prefs.saveFavorites(favorites)
+            return
+        }
+        if (planMinute < 0) return
         val ready = planReady.takeIf { it >= 0 }
         val delay = planReadyDelay.takeIf { ready != null }
         if (fav.targetMinute == planMinute && fav.bufferMin == bufferMinutes && fav.place == planPlace &&
-            fav.readyMinute == ready && fav.readyDelay == delay) return
-        val updated = fav.copy(targetMinute = planMinute, bufferMin = bufferMinutes, place = planPlace, readyMinute = ready, readyDelay = delay)
+            fav.readyMinute == ready && fav.readyDelay == delay && fav.byArrival != false) return
+        val updated = fav.copy(targetMinute = planMinute, bufferMin = bufferMinutes, place = planPlace, readyMinute = ready, readyDelay = delay, byArrival = true)
         favorites = favorites.map { if (it.id == fav.id) updated else it }
         prefs.saveFavorites(favorites)
     }
@@ -1132,6 +1159,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             targetMinute = if (planByArrival && planMinute >= 0) planMinute else null,
             bufferMin = bufferMinutes, place = planPlace, prep = planPrep,
             readyMinute = planReady.takeIf { it >= 0 }, readyDelay = planReadyDelay.takeIf { planReady >= 0 },
+            byArrival = planByArrival, departMinute = if (!planByArrival) planMinute.takeIf { it >= 0 } else null,
         )
     }
 
@@ -1181,7 +1209,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun applyFavorite(fav: Favorite): Boolean {
         draft = null
         updatePlan(fav.effectivePlan().legs)
-        fav.targetMinute?.let { t ->
+        if (fav.byArrival == false) {
+            // 나서는 시각 기준으로 저장한 경로
+            planByArrival = false; prefs.planByArrival = false
+            val d = fav.departMinute ?: -1
+            planMinute = d; prefs.planMinuteOfDay = d
+        } else fav.targetMinute?.let { t ->
             planByArrival = true; prefs.planByArrival = true
             planMinute = t; prefs.planMinuteOfDay = t
         }

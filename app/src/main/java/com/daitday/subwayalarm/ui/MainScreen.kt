@@ -236,7 +236,31 @@ fun MainScreen(
         when {
             tracking.alarmRinging -> BigButton("알람 끄기", Icons.Default.NotificationsOff, Color(0xFFD14343)) { vm.stopAlarm() }
             isActive -> BigButton("추적 중지", Icons.Default.Stop, Color(0xFF5B5868)) { vm.stopTracking() }
-            else -> BigButton("추적 시작", Icons.Default.PlayArrow, AppColors.Accent, enabled = journey != null, onClick = onStartTracking)
+            else -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // 💾 저장/적용: 편집 중이면 적용하고 저장, 저장된 경로면 시간 계획까지 저장, 처음이면 이름 붙여 저장
+                val savedRoute = vm.favoriteForCurrent()
+                OutlinedButton(
+                    onClick = {
+                        when {
+                            vm.draft != null -> applyAsk = true
+                            savedRoute != null -> vm.saveTimePlan()
+                            else -> onSaveCurrent(false)
+                        }
+                    },
+                    enabled = vm.editingPlan.legs.isNotEmpty(),
+                    modifier = Modifier.weight(1f).height(64.dp),
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, AppColors.Accent),
+                ) {
+                    Text(
+                        when { vm.draft != null -> "✓ 적용·저장"; savedRoute != null -> "💾 저장"; else -> "💾 경로 저장" },
+                        fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary, maxLines = 1,
+                    )
+                }
+                Box(Modifier.weight(1.6f)) {
+                    BigButton("추적 시작", Icons.Default.PlayArrow, AppColors.Accent, enabled = journey != null, onClick = onStartTracking)
+                }
+            }
         }
 
         OutlinedButton(
