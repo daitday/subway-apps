@@ -14,9 +14,14 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationManagerCompat
 
-/** 진동/소리 재생. 도착 알람은 사용자가 끌 때까지(최대 [ARRIVAL_MAX_MS]) 울립니다. */
+/** 진동/소리 재생. 도착 알람은 진동 10회(약 12초) 울리고 저절로 끝나요 (그 전에 끄기 가능). */
 object AlarmPlayer {
-    private const val ARRIVAL_MAX_MS = 30_000L
+    /** 도착 진동 횟수 */
+    private const val ARRIVAL_PULSES = 10
+    /** 0.8초 진동 + 0.4초 쉼 × 10회 (약 12초) */
+    private val ARRIVAL_PATTERN = LongArray(1 + ARRIVAL_PULSES * 2) { i -> if (i == 0) 0L else if (i % 2 == 1) 800L else 400L }
+    /** 도착 알람 소리도 진동과 같이 끝남 */
+    private val ARRIVAL_MAX_MS = ARRIVAL_PATTERN.sum()
     private const val WAKE_MAX_MS = 5 * 60_000L
     private val handler = Handler(Looper.getMainLooper())
     private var ringtone: Ringtone? = null
@@ -63,7 +68,8 @@ object AlarmPlayer {
     fun arrival(context: Context, sound: Boolean, maxMs: Long = ARRIVAL_MAX_MS) {
         appContext = context.applicationContext
         stopInternal(context)
-        vibrator(context).vibrate(VibrationEffect.createWaveform(longArrayOf(0, 800, 400, 800, 400), 0))
+        // 반복(끌 때까지)이 아니라 정해진 횟수만 울리고 휴대폰이 알아서 멈춤 — 앱이 잠들어도 계속 울리지 않게
+        vibrator(context).vibrate(VibrationEffect.createWaveform(ARRIVAL_PATTERN, -1))
         if (sound) {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)

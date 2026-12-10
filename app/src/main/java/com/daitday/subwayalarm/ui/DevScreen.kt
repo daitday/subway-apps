@@ -170,7 +170,7 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
             item {
                 DevCard("📍 하차·종착지 도착 알람 테스트") {
                     Text(
-                        "지금 경로의 마지막 3곳으로 실제 추적과 같은 알림을 띄우고 음성으로 말해요: '${simNames[2]}까지 2정거장 남았습니다' → 5초 → '다음 ${simUnit}은 ${simNames[2]}입니다' → 5초 → '${simNames[2]}에 도착했습니다' + 도착 알람(끌 때까지).",
+                        "지금 경로의 마지막 3곳으로 실제 추적과 같은 알림을 띄우고 음성으로 말해요: '${simNames[2]}까지 2정거장 남았습니다' → 5초 → '다음 ${simUnit}은 ${simNames[2]}입니다' → 5초 → '${simNames[2]}에 도착했습니다' + 도착 알람(진동 10회 후 저절로 끝).",
                         fontSize = 13.sp, color = AppColors.TextSecondary,
                     )
                     if (tracking.active) Text("⚠ 지금 추적 중이라 시뮬레이션은 쉬어요. 추적을 멈춘 뒤 해 주세요.", fontSize = 13.sp, color = Color(0xFFFFB74D))

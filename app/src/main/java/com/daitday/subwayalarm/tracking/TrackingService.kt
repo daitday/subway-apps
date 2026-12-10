@@ -572,7 +572,7 @@ class TrackingService : Service() {
         private const val EXTRA_SIM_DELAY = "simDelay"
         private const val EXTRA_SIM_UNIT = "simUnit"
         private const val SIM_STEP_MS = 6_000L
-        private const val ARRIVAL_HOLD_MS = 15_000L
+        private const val ARRIVAL_HOLD_MS = 25_000L
         /** 같은 이동으로 보는 최대 시간 */
         private const val TRIP_MAX_MS = 4 * 3600_000L
         private const val BUS_BOARD_SPEED_MS = 4.2f   // 시속 15km

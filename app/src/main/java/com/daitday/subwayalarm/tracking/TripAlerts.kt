@@ -33,7 +33,7 @@ object TripAlerts {
         announce(context, sound, "다음 ${unit}은 ${place(target, unit)}입니다. 내릴 준비를 하세요.")
     }
 
-    /** 최종 목적지 도착: 음성으로 알린 뒤 끌 때까지 울리는 도착 알람 */
+    /** 최종 목적지 도착: 음성으로 알린 뒤 진동 10회(약 12초) 울리는 도착 알람 */
     fun arrived(context: Context, target: String, sound: Boolean, unit: String = "역") {
         Notifications.alert(context, "$target 도착!", "지금 내리세요. 알림을 눌러 알람을 끌 수 있어요.", arrival = true)
         if (voiceOn(context, sound)) {
