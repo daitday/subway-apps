@@ -69,7 +69,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("upload")
+            // -PtestSign: 출시 버전을 휴대폰에 직접 설치해 보기 위한 확인용 APK (공용 키로 서명, 설정은 출시와 동일)
+            signingConfig = if (project.hasProperty("testSign")) signingConfigs.getByName("shared") else signingConfigs.findByName("upload")
         }
     }
     compileOptions {

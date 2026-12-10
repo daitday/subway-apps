@@ -67,6 +67,16 @@ jobs:
             echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # 출시 버전 확인용 APK: Play 버전과 같은 설정(앱 ID com.daitday.jigaknono, 최적화·광고·API 36)으로 빌드,
+      # 공용 키로 서명해 휴대폰에 바로 설치 가능 (GitHub 설치판과 따로 설치됨)
+      - name: Build release test APK
+        env:
+          BUS_KEY_SEOUL: ${{ secrets.BUS_KEY_SEOUL }}
+          BUS_KEY_GYEONGGI: ${{ secrets.BUS_KEY_GYEONGGI }}
+        run: |
+          ./gradlew --no-daemon assembleRelease -PtestSign
+          cp app/build/outputs/apk/release/app-release.apk "jigaknono-release-test-v${{ steps.ver.outputs.version }}.apk"
+
       - uses: actions/upload-artifact@v4
         if: steps.aab.outputs.signed == 'true'
         with:
@@ -87,4 +97,6 @@ jobs:
           name: 지각노노 v${{ steps.ver.outputs.version }}
           make_latest: true
           body_path: CHANGELOG-latest.md
-          files: subway-alarm-v${{ steps.ver.outputs.version }}.apk
+          files: |
+            subway-alarm-v${{ steps.ver.outputs.version }}.apk
+            jigaknono-release-test-v${{ steps.ver.outputs.version }}.apk

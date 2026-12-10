@@ -3,6 +3,12 @@
 버전은 `주.부.수`(aa.bb.cc) 형식입니다. 큰 기능 추가는 부 번호, 수정은 수 번호를 올립니다.
 버전은 `version.properties` 하나로 관리하고, 올라갈 때마다 GitHub Releases에 `v버전` 으로 APK가 올라갑니다.
 
+## 3.0.2
+- **출시 버전 확인용 APK** 추가: `jigaknono-release-test-v버전.apk`
+  - Play 버전과 같은 설정(앱 ID com.daitday.jigaknono, 코드 최적화, 광고, Android 16 대상)으로 빌드
+  - 공용 키로 서명해서 휴대폰에 바로 설치 가능. 기존 앱(subway-alarm)과 **따로** 설치돼요 (아이콘 2개)
+  - 광고는 테스트 광고, 버스 키 비밀값이 없으면 설정에서 인증키를 다시 넣어야 해요
+
 ## 3.0.1 — 출시 준비
 - **Android 16(API 36)** 대상으로 올림 (Play 스토어 새 앱 필수 조건)
 - **Play 스토어 업로드용 빌드(.aab)**: 비공개 업로드 키로 서명, Play용 앱 ID `com.daitday.jigaknono` (GitHub 설치판은 그대로 `com.daitday.subwayalarm`이라 계속 업데이트 가능)
