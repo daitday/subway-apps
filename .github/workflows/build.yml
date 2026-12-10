@@ -50,7 +50,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          name: 지하철역 알람 v${{ steps.ver.outputs.version }}
+          name: 지각노노 v${{ steps.ver.outputs.version }}
           make_latest: true
           body_path: CHANGELOG-latest.md
           files: subway-alarm-v${{ steps.ver.outputs.version }}.apk

@@ -201,6 +201,7 @@ class TrackingService : Service() {
         motion = MotionSensors(this, motionListener).also { it.start() }
         // 아침 준비 학습: 집을 나선 시각 기록 (일어난 지 3시간 안일 때만 짝지어짐)
         prefs.recordLeave()
+        Voice.warmUp(this)
         setupSchedule(b, overrides, waits)
         firedAlerts.clear()
         AlarmPlayer.stop(this)
@@ -310,14 +311,14 @@ class TrackingService : Service() {
             rem == 0 && t.estimated -> {
                 if (firedAlerts.add("$k-est")) {
                     firedAlerts += listOf("$k-1", "$k-2")
-                    TripAlerts.estimatedArrival(this, target.name, sound)
+                    TripAlerts.estimatedArrival(this, target.name, sound, unit)
                 }
                 return
             }
             rem == 0 && firedAlerts.add("$k-0") -> {
                 firedAlerts += listOf("$k-1", "$k-2")
                 if (isFinal) {
-                    TripAlerts.arrived(this, target.name, sound)
+                    TripAlerts.arrived(this, target.name, sound, unit)
                     finishAfterArrival()
                 } else {
                     val next = r.stops[legEnd + 1]
@@ -334,7 +335,7 @@ class TrackingService : Service() {
                 return
             }
             rem == 2 && prefs.alertTwoBefore && firedAlerts.add("$k-2") -> {
-                TripAlerts.twoBefore(this, target.name, current, est, sound)
+                TripAlerts.twoBefore(this, target.name, current, est, sound, unit)
                 return
             }
         }
@@ -346,11 +347,7 @@ class TrackingService : Service() {
                 val stop = r.stops[next]
                 val from = stop.transferFrom
                 if (from != null && !stop.station.isBus && !stop.walkBefore && !from.id.startsWith("bus:") && firedAlerts.add("transfer-$next")) {
-                    Notifications.alert(
-                        this, "다음 역 ${stop.station.name}에서 환승",
-                        "${from.name} → ${stop.line.name}으로 갈아타세요", arrival = false,
-                    )
-                    AlarmPlayer.short(this, sound)
+                    TripAlerts.alightTransfer(this, "다음 역 ${stop.station.name}에서 환승", "${from.name}에서 ${stop.line.name}으로 갈아타세요", sound)
                 }
             }
         }
@@ -489,11 +486,12 @@ class TrackingService : Service() {
         tickJob?.cancel()
         tickJob = scope.launch {
             delay(delaySec * 1000L)
-            TripAlerts.twoBefore(this@TrackingService, names[2], names[0], "", sound)
+            TripAlerts.twoBefore(this@TrackingService, names[2], names[0], "", sound, unit)
             delay(SIM_STEP_MS)
             TripAlerts.oneBefore(this@TrackingService, names[2], unit, names[1], "", sound)
             delay(SIM_STEP_MS)
-            TripAlerts.arrived(this@TrackingService, names[2], sound)
+            TripAlerts.arrived(this@TrackingService, names[2], sound, unit)
+            delay(ARRIVAL_HOLD_MS)
             ServiceCompat.stopForeground(this@TrackingService, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -508,8 +506,11 @@ class TrackingService : Service() {
         built = null
         TrackingState.update { it.copy(active = false, arrived = true) }
         closeTrip()
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        // 음성 안내 → 도착 알람이 이어서 울릴 동안 서비스를 잠깐 더 유지 (화면이 꺼져 있어도 끊기지 않게)
+        scope.launch {
+            delay(ARRIVAL_HOLD_MS)
+            if (route == null) { ServiceCompat.stopForeground(this@TrackingService, ServiceCompat.STOP_FOREGROUND_REMOVE); stopSelf() }
+        }
     }
 
     private fun stopTracking() {
@@ -549,7 +550,8 @@ class TrackingService : Service() {
         private const val EXTRA_SIM_NAMES = "simNames"
         private const val EXTRA_SIM_DELAY = "simDelay"
         private const val EXTRA_SIM_UNIT = "simUnit"
-        private const val SIM_STEP_MS = 5_000L
+        private const val SIM_STEP_MS = 6_000L
+        private const val ARRIVAL_HOLD_MS = 15_000L
         /** 같은 이동으로 보는 최대 시간 */
         private const val TRIP_MAX_MS = 4 * 3600_000L
         private const val BUS_BOARD_SPEED_MS = 4.2f   // 시속 15km

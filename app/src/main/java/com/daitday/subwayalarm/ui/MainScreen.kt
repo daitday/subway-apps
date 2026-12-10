@@ -94,6 +94,7 @@ fun MainScreen(
     val trackingThisRoute = journey != null && tracking.stationNames == journey.stops.map { it.station.name }
     val isActive = tracking.active && trackingThisRoute
     val currentIndex = if (trackingThisRoute && (tracking.active || tracking.arrived)) tracking.currentIndex else null
+    var showAdmin by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -101,7 +102,12 @@ fun MainScreen(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Header(onShowSettings, onShowInfo, onShowHelp, if (vm.devMode) ({ vm.screen = Screen.Dev }) else null) { vm.screen = Screen.Alarm }
+        Header(
+            onShowSettings, onShowInfo, onShowHelp,
+            adminLabel = if (vm.devMode) "🛠 관리자 · 기능 테스트" else "🔐 관리자",
+            onShowAdmin = { if (vm.devMode) vm.screen = Screen.Dev else showAdmin = true },
+        ) { vm.screen = Screen.Alarm }
+        if (showAdmin) AdminLoginDialog(vm, onDismiss = { showAdmin = false }, onLoggedIn = { showAdmin = false; vm.screen = Screen.Dev })
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
@@ -219,7 +225,7 @@ fun MainScreen(
 }
 
 @Composable
-private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, onShowDev: (() -> Unit)? = null, onShowAlarm: () -> Unit) {
+private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, adminLabel: String, onShowAdmin: () -> Unit, onShowAlarm: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(
@@ -235,7 +241,7 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
             }
         }
         Spacer(Modifier.width(16.dp))
-        Text("지하철역 알람", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text("지각노노", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.Menu, "메뉴", Modifier.size(30.dp)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -243,7 +249,7 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
                 DropdownMenuItem(text = { Text("❓ 도움말") }, onClick = { menu = false; onShowHelp() })
                 DropdownMenuItem(text = { Text("⚙ 설정") }, onClick = { menu = false; onShowSettings() })
                 DropdownMenuItem(text = { Text("📄 라이선스 · 개인정보") }, onClick = { menu = false; onShowInfo() })
-                if (onShowDev != null) DropdownMenuItem(text = { Text("🛠 개발자 모드") }, onClick = { menu = false; onShowDev() })
+                DropdownMenuItem(text = { Text(adminLabel) }, onClick = { menu = false; onShowAdmin() })
             }
         }
     }

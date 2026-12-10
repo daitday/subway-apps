@@ -152,7 +152,20 @@ class Prefs(context: Context) {
         get() = sp.getString("tripBaseline", null)?.split(",")?.mapNotNull { it.toLongOrNull() }?.takeIf { it.size == 5 }?.toLongArray()
         set(v) = sp.edit().putString("tripBaseline", v?.joinToString(",")).apply()
 
-    /** 개발자 모드 (버전을 7번 누르면 켜짐) */
+    /** 관리자(admin) 계정: 비밀번호는 솔트를 붙인 SHA-256 해시로만 이 휴대폰에 저장 */
+    var adminHash: String?
+        get() = sp.getString("adminHash", null)
+        set(v) = sp.edit().putString("adminHash", v).apply()
+    var adminSalt: String
+        get() = sp.getString("adminSalt", null) ?: java.util.UUID.randomUUID().toString().also { adminSalt = it }
+        set(v) = sp.edit().putString("adminSalt", v).apply()
+
+    /** 음성 안내 (도착 전 알림을 말로) */
+    var voiceGuide: Boolean
+        get() = sp.getBoolean("voiceGuide", true)
+        set(v) = sp.edit().putBoolean("voiceGuide", v).apply()
+
+    /** 관리자 로그인 상태 (기능 테스트 화면 보임) */
     var devMode: Boolean
         get() = sp.getBoolean("devMode", false)
         set(v) = sp.edit().putBoolean("devMode", v).apply()

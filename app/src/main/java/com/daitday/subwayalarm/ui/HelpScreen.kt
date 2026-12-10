@@ -132,8 +132,8 @@ fun HelpScreen(onBack: () -> Unit) {
                 "• 시간 계획과 알람 편집에서 '📊 최근 3일 실제 탑승 기록 기준' 또는 '📋 기준표 · 기록 쌓는 중(1/3)'으로 어디서 나온 시각인지 보여줘요.",
                 "• 기록은 [나가요]를 눌러 추적할 때만 쌓이고, 휴대폰 안에만 저장돼요. 사고·공사 같은 그날의 변수는 반영하지 못해요.",
             )),
-            DocSection("🛠 개발자 모드 · 기능 테스트", listOf(
-                "• 켜기: 메뉴 → 라이선스 · 개인정보 → 맨 위 버전 글자를 7번 누르면 메뉴에 '🛠 개발자 모드'가 생겨요.",
+            DocSection("🛠 관리자 · 기능 테스트", listOf(
+                "• 들어가기: 메뉴 → 🔐 관리자. 처음엔 admin 계정의 비밀번호를 만들고, 다음부터는 로그인하면 기능 테스트 화면이 열려요. 로그아웃은 그 화면 맨 아래에서.",
                 "• 기상·출발 알람: 실제와 같은 방식으로 3초/30초/10초 뒤 울려요. 화면을 끄고 잠금 화면에 뜨는지 확인하세요.",
                 "• 하차·도착 알람: 지금 경로의 마지막 3곳으로 2정거장 전 → 1정거장 전 → 도착 알람을 실제 추적 서비스에서 울려요. '30초 뒤'를 누르고 화면을 꺼서 확인할 수 있어요.",
                 "• 알람·알림 볼륨, 무음 모드, 권한, 센서, 예약된 알람, 버스 탑승 기록과 아침 준비 기록도 볼 수 있어요.",
@@ -141,6 +141,7 @@ fun HelpScreen(onBack: () -> Unit) {
             DocSection("📍 추적과 하차 알림", listOf(
                 "• [추적 시작]을 누르면 GPS로 지금 경로의 어느 역·정류장인지 계속 확인해요.",
                 "• 내릴 곳 2정거장 전·1정거장 전에 알리고, 도착하면 알람이 울려요. (설정에서 시점 변경)",
+                "• 🗣 음성 안내: 알림을 화면에 띄우면서 \"대림역까지 2정거장 남았습니다\", \"다음 역은 대림역입니다\", \"대림역에 도착했습니다\"처럼 말로 알려줘요. 음악은 잠깐 작아지고, 이어폰을 끼면 이어폰으로 들려요. 설정에서 끌 수 있고, 소리를 끄면(🔇) 진동만 와요.",
                 "• 버스 ↔ 지하철로 갈아탈 곳에서도 '여기서 내려서 ○○ 타세요'라고 알려줘요.",
                 "• 추적을 켜면 '출발 감지 중' 상태로 시작해요. 걷거나 기다리는 동안엔 하차 알림이 울리지 않아요.",
                 "• 탄 순간은 자동으로 알아채요: GPS로 정류장·역 확인, 걷기→차량 전환(움직임 인식), 시속 15km 이상 이동(버스), 지하로 내려감(기압 센서). 아무 신호가 없으면 계획한 시각에 탔다고 보고 진행해요.",
@@ -200,27 +201,14 @@ fun HelpScreen(onBack: () -> Unit) {
 // ===================== 라이선스 · 데이터 출처 · 개인정보 =====================
 
 @Composable
-fun AboutScreen(onBack: () -> Unit, devMode: Boolean = false, onDevUnlock: () -> Unit = {}) {
+fun AboutScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    var taps by remember { mutableStateOf(0) }
-    var toast by remember { mutableStateOf<android.widget.Toast?>(null) }
-    fun say(t: String) { toast?.cancel(); toast = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_SHORT).also { it.show() } }
     val version = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: ""
     }
     DocScreen(
         title = "라이선스 · 개인정보",
-        intro = "지하철역 알람 v$version · 아래 내용은 초안이에요.",
-        onIntroClick = {
-            if (devMode) say("이미 개발자 모드예요 (메뉴 → 🛠 개발자 모드)")
-            else {
-                taps++
-                when {
-                    taps >= 7 -> { onDevUnlock(); say("🛠 개발자 모드를 켰어요. 메뉴에서 열 수 있어요") }
-                    taps >= 4 -> say("개발자 모드까지 ${7 - taps}번")
-                }
-            }
-        },
+        intro = "지각노노 v$version · 아래 내용은 초안이에요.",
         expandable = true,
         onBack = onBack,
         sections = listOf(

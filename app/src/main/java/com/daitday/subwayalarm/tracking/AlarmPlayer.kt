@@ -81,6 +81,7 @@ object AlarmPlayer {
     }
 
     fun stop(context: Context) {
+        Voice.stop()
         stopInternal(context)
         NotificationManagerCompat.from(context).cancel(Notifications.ID_ARRIVAL)
         TrackingState.update { it.copy(alarmRinging = false) }

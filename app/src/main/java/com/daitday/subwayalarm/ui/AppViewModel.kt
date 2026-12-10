@@ -46,6 +46,8 @@ sealed interface Screen {
     data object Dev : Screen
 }
 
+const val ADMIN_ID = "admin"
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val data: SubwayData = SubwayData.get(app)
     private val prefs = Prefs(app)
@@ -536,6 +538,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var devMode by mutableStateOf(prefs.devMode)
         private set
     fun changeDevMode(on: Boolean) { devMode = on; prefs.devMode = on }
+
+    // ---- 관리자 계정 (admin) ----
+    var hasAdmin by mutableStateOf(prefs.adminHash != null)
+        private set
+    private fun hash(pw: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest((prefs.adminSalt + ":" + pw).toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    /** admin 계정 만들기 + 바로 로그인 */
+    fun createAdmin(pw: String) {
+        prefs.adminSalt = java.util.UUID.randomUUID().toString()
+        prefs.adminHash = hash(pw)
+        hasAdmin = true
+        changeDevMode(true)
+    }
+    fun loginAdmin(id: String, pw: String): Boolean {
+        val ok = id.trim().equals(ADMIN_ID, ignoreCase = true) && prefs.adminHash == hash(pw)
+        if (ok) changeDevMode(true)
+        return ok
+    }
+    fun logoutAdmin() = changeDevMode(false)
+    fun changeAdminPassword(pw: String) { prefs.adminHash = hash(pw) }
+
+    // ---- 음성 안내 ----
+    var voiceGuide by mutableStateOf(prefs.voiceGuide)
+        private set
+    fun changeVoiceGuide(on: Boolean) { voiceGuide = on; prefs.voiceGuide = on }
     /** 탑승 기록이 바뀌면(테스트 기록 추가·삭제) 화면·알람 다시 계산 */
     fun onBoardLogChanged() { rescheduleDeparture() }
     val wakeSoundKey: String get() = prefs.wakeSound

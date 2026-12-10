@@ -280,7 +280,7 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         }
         is Screen.About -> {
             BackHandler { vm.screen = Screen.Main }
-            AboutScreen(onBack = { vm.screen = Screen.Main }, devMode = vm.devMode, onDevUnlock = { vm.changeDevMode(true) })
+            AboutScreen(onBack = { vm.screen = Screen.Main })
         }
         is Screen.Dev -> {
             BackHandler { vm.screen = Screen.Main }
@@ -365,8 +365,15 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                         Text(label, fontSize = 15.sp)
                     }
                 }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("🗣 음성 안내", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("\"대림역까지 2정거장 남았습니다\"처럼 말로 알려줘요", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    }
+                    Switch(checked = vm.voiceGuide, onCheckedChange = { vm.changeVoiceGuide(it) })
+                }
                 Text(
-                    "환승 안내와 GPS가 약할 때 시간 추정은 자동이에요. 소리는 메인 화면 🔊 버튼으로 켜고 꺼요.",
+                    "환승 안내와 GPS가 약할 때 시간 추정은 자동이에요. 소리는 메인 화면 🔊 버튼으로 켜고 꺼요 (끄면 음성 없이 진동만).",
                     fontSize = 12.sp, color = AppColors.TextSecondary,
                 )
 
@@ -423,7 +430,7 @@ private fun InfoDialog(data: SubwayData, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("지하철역 알람 v$version") },
+        title = { Text("지각노노 v$version") },
         text = {
             Text(
                 "GPS로 현재 위치에서 가장 가까운 경로상의 역을 찾아 종착역 2역 전·1역 전·도착 시 알려줍니다. 지하철에서 내린 뒤 버스(서울·경기)까지 이어서 추적할 수 있어요.\n\n" +

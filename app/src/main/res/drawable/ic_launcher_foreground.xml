@@ -1,23 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 지도 핀 + 파란 지하철 표시 -->
+<!-- 지각노노: 달려가는 알람시계(속도선 + 다리) + 제때 도착 체크 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:scaleX="2.4"
-        android:scaleY="2.4"
-        android:translateX="25.2"
-        android:translateY="25.2">
-        <path
-            android:fillColor="#1B1B1B"
-            android:pathData="M12,2C8.13,2 5,5.13 5,9c0,5.25 7,13 7,13s7,-7.75 7,-13c0,-3.87 -3.13,-7 -7,-7z" />
-        <path
-            android:fillColor="#FFFFFF"
-            android:pathData="M12,4.6a4.4,4.4 0,1 1,0 8.8a4.4,4.4 0,1 1,0 -8.8z" />
-        <path
-            android:fillColor="#2F7DE1"
-            android:pathData="M9.6,6.4h4.8a0.8,0.8 0,0 1,0.8 0.8v3.6a0.8,0.8 0,0 1,-0.8 0.8h-4.8a0.8,0.8 0,0 1,-0.8 -0.8v-3.6a0.8,0.8 0,0 1,0.8 -0.8zM9.6,7.2v1.6h4.8v-1.6zM10.2,9.9a0.5,0.5 0,1 0,0 1a0.5,0.5 0,1 0,0 -1zM13.8,9.9a0.5,0.5 0,1 0,0 1a0.5,0.5 0,1 0,0 -1z" />
-    </group>
+    <!-- 속도선 -->
+    <path android:pathData="M23,50 L31,50" android:strokeColor="#FFFFFFFF" android:strokeWidth="4" android:strokeLineCap="round" />
+    <path android:pathData="M21,59 L30,59" android:strokeColor="#FFFFFFFF" android:strokeWidth="4" android:strokeLineCap="round" />
+    <path android:pathData="M24,68 L31,68" android:strokeColor="#FFFFFFFF" android:strokeWidth="4" android:strokeLineCap="round" />
+    <!-- 종(벨) -->
+    <path android:pathData="M36,40 A10,10 0 0,1 49,29 Z" android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M80,40 A10,10 0 0,0 67,29 Z" android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M58,30 L58,34" android:strokeColor="#FFFFFFFF" android:strokeWidth="4" android:strokeLineCap="round" />
+    <!-- 받침 -->
+    <path android:pathData="M45,76 L41,81" android:strokeColor="#FFFFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round" />
+    <!-- 시계 테두리 -->
+    <path android:pathData="M58,35 a21,21 0 1,1 0,42 a21,21 0 1,1 0,-42 Z"
+        android:strokeColor="#FFFFFFFF" android:strokeWidth="5.5" android:fillColor="#00000000" />
+    <!-- 바늘: 약속 직전 (11시 55분) -->
+    <path android:pathData="M58,56 L58,44" android:strokeColor="#FFFFFFFF" android:strokeWidth="4" android:strokeLineCap="round" />
+    <path android:pathData="M58,56 L52,47" android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round" />
+    <path android:pathData="M58,53.5 a2.5,2.5 0 1,1 0,5 a2.5,2.5 0 1,1 0,-5 Z" android:fillColor="#FFFFFFFF" />
+    <!-- 제때 도착 체크 -->
+    <path android:pathData="M76,63 a10,10 0 1,1 0,20 a10,10 0 1,1 0,-20 Z" android:fillColor="#FF2BB673" />
+    <path android:pathData="M71.5,73 L75,76.5 L81,69.5" android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
 </vector>

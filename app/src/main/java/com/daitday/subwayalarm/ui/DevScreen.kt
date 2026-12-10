@@ -98,7 +98,7 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("🛠 개발자 모드", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("🛠 관리자 · 기능 테스트", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
             // ---------- 현재 울림 ----------
@@ -170,7 +170,7 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
             item {
                 DevCard("📍 하차·종착지 도착 알람 테스트") {
                     Text(
-                        "지금 경로의 마지막 3곳으로 실제 추적과 같은 알림을 울려요: '${simNames[2]}까지 2정거장' → 5초 → '다음 ${simUnit}은 ${simNames[2]}' → 5초 → '${simNames[2]} 도착!' 알람(끌 때까지).",
+                        "지금 경로의 마지막 3곳으로 실제 추적과 같은 알림을 띄우고 음성으로 말해요: '${simNames[2]}까지 2정거장 남았습니다' → 5초 → '다음 ${simUnit}은 ${simNames[2]}입니다' → 5초 → '${simNames[2]}에 도착했습니다' + 도착 알람(끌 때까지).",
                         fontSize = 13.sp, color = AppColors.TextSecondary,
                     )
                     if (tracking.active) Text("⚠ 지금 추적 중이라 시뮬레이션은 쉬어요. 추적을 멈춘 뒤 해 주세요.", fontSize = 13.sp, color = Color(0xFFFFB74D))
@@ -184,20 +184,36 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                         } else scope.launch {
                             note("도착 시뮬레이션: ${delaySec}초 뒤 시작 (앱 안)")
                             delay(delaySec * 1000L)
-                            TripAlerts.twoBefore(context, simNames[2], simNames[0], "", vm.soundEnabled); note("2정거장 전 알림")
+                            TripAlerts.twoBefore(context, simNames[2], simNames[0], "", vm.soundEnabled, simUnit); note("2정거장 전 알림")
                             delay(5_000)
                             TripAlerts.oneBefore(context, simNames[2], simUnit, simNames[1], "", vm.soundEnabled); note("1정거장 전 알림")
                             delay(5_000)
-                            TripAlerts.arrived(context, simNames[2], vm.soundEnabled); note("도착 알람")
+                            TripAlerts.arrived(context, simNames[2], vm.soundEnabled, simUnit); note("도착 알람")
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DevButton("지금 시작", Modifier.weight(1f), enabled = !tracking.active) { simulate(0) }
                         DevButton("30초 뒤 (화면 끄고)", Modifier.weight(1f), enabled = !tracking.active) { simulate(30) }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🗣 음성 안내 · ${com.daitday.subwayalarm.tracking.Voice.status}", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = vm.voiceGuide, onCheckedChange = { vm.changeVoiceGuide(it) })
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DevButton("도착 알람만", Modifier.weight(1f)) { TripAlerts.arrived(context, simNames[2], vm.soundEnabled); note("도착 알람 바로") }
-                        DevButton("GPS 약할 때 도착", Modifier.weight(1f)) { TripAlerts.estimatedArrival(context, simNames[2], vm.soundEnabled); note("시간으로 추정한 도착 알림") }
+                        DevButton("음성: 2정거장 전", Modifier.weight(1f)) {
+                            com.daitday.subwayalarm.tracking.Voice.speak(context, "${simNames[2]}${if (simNames[2].endsWith(simUnit)) "" else simUnit}까지 2정거장 남았습니다.",
+                                fallback = { note("⚠ 음성 엔진을 쓸 수 없어 알림음으로 대신해요"); AlarmPlayer.short(context, true) })
+                            note("음성 안내 시험")
+                        }
+                        DevButton("음성: 도착", Modifier.weight(1f)) {
+                            com.daitday.subwayalarm.tracking.Voice.speak(context, "${simNames[2]}${if (simNames[2].endsWith(simUnit)) "" else simUnit}에 도착했습니다. 지금 내리세요.",
+                                fallback = { note("⚠ 음성 엔진을 쓸 수 없어 알림음으로 대신해요"); AlarmPlayer.short(context, true) })
+                            note("음성 안내 시험 (도착)")
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("도착 알람만", Modifier.weight(1f)) { TripAlerts.arrived(context, simNames[2], vm.soundEnabled, simUnit); note("도착 알람 바로") }
+                        DevButton("GPS 약할 때 도착", Modifier.weight(1f)) { TripAlerts.estimatedArrival(context, simNames[2], vm.soundEnabled, simUnit); note("시간으로 추정한 도착 알림") }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         DevButton("환승 하차 알림", Modifier.weight(1f)) {
@@ -296,16 +312,30 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
 
             // ---------- 8. 기기 정보 ----------
             item {
-                DevCard("📱 앱·기기") {
+                DevCard("📱 앱·기기·관리자") {
                     val pi = remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() }
                     Text(
                         "앱 v${pi?.versionName ?: "?"} (${if (Build.VERSION.SDK_INT >= 28) pi?.longVersionCode else ""})\n" +
                             "${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
                         fontSize = 13.sp, fontFamily = FontFamily.Monospace,
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("개발자 모드", fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = vm.devMode, onCheckedChange = { vm.changeDevMode(it); if (!it) onBack() })
+                    var changingPw by remember { mutableStateOf(false) }
+                    var newPw by remember { mutableStateOf("") }
+                    Text("👤 관리자 계정: $ADMIN_ID", fontSize = 14.sp)
+                    if (changingPw) {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = newPw, onValueChange = { newPw = it }, label = { Text("새 비밀번호 (4자 이상)") }, singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DevButton("취소", Modifier.weight(1f)) { changingPw = false; newPw = "" }
+                            DevButton("바꾸기", Modifier.weight(1f), enabled = newPw.length >= 4) {
+                                vm.changeAdminPassword(newPw); changingPw = false; newPw = ""; note("관리자 비밀번호 변경")
+                            }
+                        }
+                    } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("비밀번호 바꾸기", Modifier.weight(1f)) { changingPw = true }
+                        DevButton("로그아웃", Modifier.weight(1f)) { vm.logoutAdmin(); onBack() }
                     }
                 }
             }
@@ -354,4 +384,53 @@ private fun DevButton(text: String, modifier: Modifier, enabled: Boolean = true,
         onClick = onClick, enabled = enabled, modifier = modifier.height(48.dp),
         border = BorderStroke(1.dp, AppColors.Outline), shape = RoundedCornerShape(14.dp),
     ) { Text(text, color = if (enabled) AppColors.TextPrimary else AppColors.Passed, fontSize = 14.sp, maxLines = 1) }
+}
+
+/** 🔐 관리자: 처음엔 admin 계정(비밀번호) 만들기, 그다음부턴 로그인 */
+@Composable
+fun AdminLoginDialog(vm: AppViewModel, onDismiss: () -> Unit, onLoggedIn: () -> Unit) {
+    val creating = !vm.hasAdmin
+    var id by remember { mutableStateOf(ADMIN_ID) }
+    var pw by remember { mutableStateOf("") }
+    var pw2 by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (creating) "🔐 관리자 계정 만들기" else "🔐 관리자 로그인") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (creating) Text("관리자로 로그인하면 알람·도착 알림 기능 테스트 화면을 쓸 수 있어요. 계정은 이 휴대폰에만 저장돼요.",
+                    fontSize = 13.sp, color = AppColors.TextSecondary)
+                androidx.compose.material3.OutlinedTextField(
+                    value = id, onValueChange = { id = it }, label = { Text("아이디") }, singleLine = true,
+                    readOnly = creating, modifier = Modifier.fillMaxWidth(),
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = pw, onValueChange = { pw = it; error = null }, label = { Text(if (creating) "비밀번호 (4자 이상)" else "비밀번호") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                )
+                if (creating) androidx.compose.material3.OutlinedTextField(
+                    value = pw2, onValueChange = { pw2 = it; error = null }, label = { Text("비밀번호 확인") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password),
+                )
+                error?.let { Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (creating) {
+                    when {
+                        pw.length < 4 -> error = "비밀번호를 4자 이상 입력해 주세요"
+                        pw != pw2 -> error = "비밀번호가 서로 달라요"
+                        else -> { vm.createAdmin(pw); onLoggedIn() }
+                    }
+                } else if (vm.loginAdmin(id, pw)) onLoggedIn() else error = "아이디 또는 비밀번호가 맞지 않아요"
+            }) { Text(if (creating) "만들고 로그인" else "로그인") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
 }
