@@ -348,28 +348,54 @@ object BusApi {
  */
 object BusReverse {
     /** 같은 곳으로 볼 거리(m): 길 건너편 정류장까지 */
-    private const val NEAR_M = 350.0
+    private const val NEAR_M = 400.0
+    /** 정류장 하나를 더 타는 비용(m로 환산). 거리보다 훨씬 작게: 가까운 건너편 정류장이 우선 */
+    private const val HOP_M = 15.0
+    /** 같은 이름(건너편 정류장은 보통 이름이 같음)이면 이만큼 유리하게 */
+    private const val SAME_NAME_BONUS_M = 120.0
+    /** 순환(끝에서 처음으로 넘어가기)은 불리하게 */
+    private const val WRAP_M = 400.0
+    /** 원래 방향의 같은 정류장(길 같은 쪽)을 쓰면 불리하게 */
+    private const val SAME_SIDE_M = 200.0
 
+    /**
+     * 원래 '내린 곳'의 건너편에서 타서 원래 '탄 곳'의 건너편에서 내리는 구간.
+     * 거리(원래 정류장과 얼마나 가까운지)를 가장 중시하고, 정류장 수는 동점일 때만 영향을 줘요.
+     * 원래 방향의 그 정류장 자체는 건너편이 있으면 피해요(같은 쪽에서 타면 종점을 돌아가야 해서). 건너편이 없는 순환 노선은 그대로 써요.
+     */
     fun segment(all: List<BusStop>, leg: BusLeg): List<BusStop>? {
         if (all.size < 2) return null
-        fun near(a: BusStop, b: BusStop) = dist(a, b) <= NEAR_M
-        val starts = all.indices.filter { near(all[it], leg.alight) }
-        val ends = all.indices.filter { near(all[it], leg.board) }
+        val n = all.size
+        fun same(a: BusStop, b: BusStop) = (a.no != null && a.no == b.no) || dist(a, b) < 15.0
+        val origAlight = all.indices.filter { same(all[it], leg.alight) }.toSet()
+        val origBoard = all.indices.filter { same(all[it], leg.board) }.toSet()
+        val starts = all.indices.filter { dist(all[it], leg.alight) <= NEAR_M }
+        val ends = all.indices.filter { dist(all[it], leg.board) <= NEAR_M }
+
+        // 원래 방향의 그 정류장 자체(같은 쪽)는 건너편이 있으면 덜 좋게 — 건너편이 없는 순환 노선이면 그대로 씀
         var best: Pair<Int, Int>? = null
         var bestScore = Double.MAX_VALUE
         for (i in starts) for (j in ends) {
             if (i == j) continue
-            val hops = if (j > i) j - i else j + all.size - i   // j < i 는 순환으로 이어짐
-            // 짧을수록, 원래 정류장에 가까울수록 좋고, 순환(넘어가기)은 조금 불리하게
-            val score = hops + (dist(all[i], leg.alight) + dist(all[j], leg.board)) / 200.0 + (if (j < i) 3.0 else 0.0)
+            val wrap = j < i
+            val hops = if (!wrap) j - i else j + n - i
+            var score = dist(all[i], leg.alight) + dist(all[j], leg.board) + hops * HOP_M + (if (wrap) WRAP_M else 0.0)
+            if (norm(all[i].name) == norm(leg.alight.name)) score -= SAME_NAME_BONUS_M
+            if (norm(all[j].name) == norm(leg.board.name)) score -= SAME_NAME_BONUS_M
+            if (i in origAlight) score += SAME_SIDE_M
+            if (j in origBoard) score += SAME_SIDE_M
             if (score < bestScore) { bestScore = score; best = i to j }
         }
         val (i, j) = best ?: return null
-        val seg = if (j > i) all.subList(i, j + 1) else all.subList(i, all.size) + all.subList(0, j + 1)
+        val seg = if (j > i) all.subList(i, j + 1) else all.subList(i, n) + all.subList(0, j + 1)
         // 원래 구간보다 터무니없이 길면(반대 방향을 못 찾음) 쓰지 않음
         if (seg.size > maxOf(leg.stops.size * 3, leg.stops.size + 15)) return null
         return seg
     }
+
+    /** 이름 비교용: 공백·괄호 속 설명·'건너편/맞은편' 같은 말 빼기 */
+    private fun norm(name: String): String =
+        name.replace(Regex("\\(.*?\\)"), "").replace(Regex("(건너편|맞은편|건너|방면)"), "").replace(" ", "").replace(".", "")
 
     private fun dist(a: BusStop, b: BusStop): Double {
         val r = 6371000.0

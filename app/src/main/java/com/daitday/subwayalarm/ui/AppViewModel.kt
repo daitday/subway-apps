@@ -147,6 +147,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         saveFavorite(fav)
         draft = null
         draftIsReverse = false
+        editingFavoriteId = null
         updatePlan(d.legs)
         message = if (overwrite && saved != null) "적용했어요 · '${fav.title}'에 저장하고 시간·알람을 다시 계산했어요"
         else "적용했어요 · '${fav.title}'(으)로 새로 저장했어요" + (saved?.let { " ('${it.title}'은 그대로)" } ?: "")
@@ -967,6 +968,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // 이 경로를 쓰던 알람은 '지금 내 경로'로 다시 계산
         rescheduleDeparture()
     }
+
+    /** 저장 목록의 [✏️ 경로 편집]: 그 경로를 내 경로로 불러와서 고치게 함 ([적용하고 저장] 기본 = 이 경로에 덮어쓰기) */
+    fun editFavoriteRoute(fav: Favorite) {
+        applyFavorite(fav)
+        editingFavoriteId = fav.id
+        message = "✏️ '${fav.title}' 편집 중 · 구간을 고친 뒤 [✓ 적용하고 저장]을 누르면 이 경로에 저장돼요"
+    }
+
+    /** 저장 목록에서 편집하려고 불러온 경로 (내 경로 카드에 '편집 중' 표시) */
+    var editingFavoriteId by mutableStateOf<Long?>(null)
 
     /** @return 경로를 불러왔으면 true */
     fun applyFavorite(fav: Favorite): Boolean {

@@ -194,6 +194,18 @@ fun MainScreen(
                 }
             }
 
+            // 저장 목록의 [✏️ 경로 편집]으로 불러온 경우
+            val editingFav = vm.editingFavoriteId?.let { id -> vm.favorites.firstOrNull { it.id == id } }
+            if (editingFav != null && !isActive && (vm.draft != null || vm.favoriteForCurrent()?.id == editingFav.id)) {
+                Row(
+                    Modifier.fillMaxWidth().background(AppColors.Background, RoundedCornerShape(12.dp)).padding(start = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("✏️ 저장 경로 '${editingFav.title}' 편집 중", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { vm.editingFavoriteId = null }) { Text("편집 끝", color = AppColors.TextSecondary) }
+                }
+            }
+
             PlanLegList(vm, editable = !isActive, onAddBus = onAddBus)
 
             // 편집했으면: [되돌리기] [적용] (적용해야 시간·알람이 이 경로로 다시 계산·저장됨)
