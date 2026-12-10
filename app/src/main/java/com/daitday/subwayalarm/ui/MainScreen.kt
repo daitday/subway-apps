@@ -59,6 +59,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -228,17 +230,19 @@ fun MainScreen(
 private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, adminLabel: String, onShowAdmin: () -> Unit, onShowAlarm: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
+        // 앱 아이콘(지각노노)과 같은 모양
         Box(
-            Modifier.size(52.dp).background(Color.White, RoundedCornerShape(4.dp)),
+            Modifier
+                .size(52.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFFFF5A36)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Default.Place, null, tint = Color(0xFF1B1B1B), modifier = Modifier.size(48.dp))
-            Box(
-                Modifier.offset(y = (-5).dp).size(18.dp).background(Color.White, RoundedCornerShape(50)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("S", color = Color(0xFF2F7DE1), fontWeight = FontWeight.Black, fontSize = 13.sp)
-            }
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.daitday.subwayalarm.R.drawable.ic_launcher_foreground),
+                contentDescription = "지각노노",
+                modifier = Modifier.requiredSize(80.dp),
+            )
         }
         Spacer(Modifier.width(16.dp))
         Text("지각노노", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
