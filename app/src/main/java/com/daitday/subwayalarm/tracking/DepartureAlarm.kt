@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
+import android.os.Handler
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.daitday.subwayalarm.R
@@ -36,6 +38,7 @@ object DepartureAlarm {
     const val STAGE_STEP_BASE = 20
     private const val MAX_STEPS = 10
     const val ACTION_SNOOZE = "com.daitday.subwayalarm.SNOOZE"
+    const val ACTION_WOKE = "com.daitday.subwayalarm.WOKE"
     /** 몇 번째 다시 알림인지 */
     const val EXTRA_SNOOZE = "snooze"
     const val SNOOZE_MIN = 5
@@ -180,19 +183,110 @@ object DepartureAlarm {
     }
 
     /** 기상 알람 5분 뒤 다시 */
-    /** 다시 알림(스누즈): [minutes]분 뒤 다시 울림. [count] = 지금까지 다시 알린 횟수 */
-    fun snooze(context: Context, alarmId: Long, leaveAt: Long, count: Int = 0, minutes: Int = SNOOZE_MIN) {
+    /**
+     * 다시 알림(스누즈) — 알람답게: 끄기·밀어서 닫기·시간 초과 모두 여기로.
+     *  1. 소리를 바로 멈춤
+     *  2. 비서처럼 지금 상황을 설명 (화면 알림 + 음성): '알겠어요, 5분 뒤 다시 깨울게요. 그때 일어나면 식사는 10분만…'
+     *  3. 알람에서 정한 간격 뒤 같은 벨로 다시 울림 (정한 횟수까지, 나서야 할 시각 전까지만)
+     * [count] = 지금까지 다시 알린 횟수, [auto] = 아무도 안 꺼서 시간이 다 된 경우
+     */
+    fun snooze(context: Context, alarmId: Long, leaveAt: Long, count: Int = 0, auto: Boolean = false) {
+        val prefs = Prefs(context)
+        val a = prefs.alarms.firstOrNull { it.id == alarmId }
+        val minutes = a?.snoozeMin ?: SNOOZE_MIN
+        val max = if (alarmId == TEST_ALARM_ID) 1 else a?.snoozeMax ?: 3
         AlarmPlayer.stop(context)
         AlarmRingService.stop(context)
-        NotificationManagerCompat.from(context).cancel(code(alarmId, STAGE_WAKE))
-        val c = code(alarmId, STAGE_WAKE)
-        set(
-            context, c, System.currentTimeMillis() + minutes * 60_000L,
-            intentFor(context).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, STAGE_WAKE).putExtra(EXTRA_LEAVE_AT, leaveAt)
-                .putExtra(EXTRA_SNOOZE, count + 1),
+        val nid = code(alarmId, STAGE_WAKE)
+        NotificationManagerCompat.from(context).cancel(nid)
+
+        val nextAt = System.currentTimeMillis() + minutes * 60_000L
+        val repeat = count < max && (leaveAt <= 0 || nextAt < leaveAt)
+        if (repeat) {
+            set(
+                context, nid, nextAt,
+                intentFor(context).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, STAGE_WAKE).putExtra(EXTRA_LEAVE_AT, leaveAt)
+                    .putExtra(EXTRA_SNOOZE, count + 1)
+                    .apply { if (alarmId == TEST_ALARM_ID) putExtra(EXTRA_TEST, true).putExtra(EXTRA_SOUND, prefs.wakeSound) },
+            )
+            prefs.scheduledCodes = prefs.scheduledCodes + nid
+        }
+
+        // 비서 설명: 지금 일어나면 / 다시 울릴 때 일어나면 계획이 어떻게 되는지
+        val nowCase = Oversleep.forAlarm(context, alarmId, leaveAt, 0)
+        val laterCase = Oversleep.forAlarm(context, alarmId, leaveAt, minutes)
+        val nextClock = java.time.Instant.ofEpochMilli(nextAt).atZone(ZoneId.systemDefault()).toLocalTime().let { "%02d:%02d".format(it.hour, it.minute) }
+        val leaveClock = if (leaveAt > 0) java.time.Instant.ofEpochMilli(leaveAt).atZone(ZoneId.systemDefault()).toLocalTime().let { "%02d:%02d".format(it.hour, it.minute) } else null
+        val left = if (repeat) max - count - 1 else 0
+        val title = when {
+            repeat -> "😴 $nextClock 에 다시 깨울게요" + if (left > 0) " (남은 다시 알림 ${left}번)" else " (마지막)"
+            else -> "⏰ 이제 일어나야 해요"
+        }
+        val text = buildString {
+            if (auto) append("알람을 ${a?.ringMin ?: 3}분 울렸는데 응답이 없어서 멈췄어요. ")
+            if (repeat) {
+                append(laterCase?.let { if (it.ok) "그때 일어나도 계획대로 준비할 수 있어요." else "그때 일어나면 ${it.text}." } ?: "")
+                nowCase?.takeIf { !it.ok || laterCase?.ok == false }?.let { append(" 지금 일어나면: ${if (it.ok) "계획대로 준비할 수 있어요" else it.text}.") }
+            } else {
+                append(if (count >= max) "다시 알림을 다 썼어요. " else "")
+                append(nowCase?.let { if (it.ok) "지금 일어나면 계획대로 준비할 수 있어요." else "지금 일어나도 ${it.text}." } ?: "")
+            }
+            leaveClock?.let { append(" 🚪 $it 까지 나서야 해요.") }
+        }
+        val speech = buildString {
+            if (repeat) {
+                append("알겠어요. ${minutes}분 뒤에 다시 깨울게요. ")
+                laterCase?.let { append(if (it.ok) "그때 일어나도 계획대로 준비할 수 있어요." else it.speech.replaceFirst("지금 일어나지 않으면", "그때 일어나면")) }
+            } else {
+                append("이제 일어나야 해요. ")
+                nowCase?.let { append(if (it.ok) "지금 일어나면 계획대로 준비할 수 있어요." else it.speech.replaceFirst("지금 일어나지 않으면", "지금 일어나도")) }
+            }
+        }
+        secretaryNotice(context, alarmId, nid, title, text, repeat)
+        if (prefs.voiceGuide) Voice.speak(context, speech, alarm = true)
+        // 더 미룰 수 없으면 마지막으로 한 번 더 울림
+        if (!repeat && a != null && alarmId != TEST_ALARM_ID && count < max + 1 && leaveAt > System.currentTimeMillis() + 60_000L) {
+            set(
+                context, nid, System.currentTimeMillis() + 20_000L,
+                intentFor(context).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, STAGE_WAKE).putExtra(EXTRA_LEAVE_AT, leaveAt)
+                    .putExtra(EXTRA_SNOOZE, max + 1),
+            )
+            prefs.scheduledCodes = prefs.scheduledCodes + nid
+        }
+    }
+
+    /** 비서 알림: 지금 상황 설명 + [☀️ 일어났어요](다시 알림 취소) */
+    private fun secretaryNotice(context: Context, alarmId: Long, nid: Int, title: String, text: String, pending: Boolean) {
+        ReminderScheduler.createChannel(context)
+        val woke = PendingIntent.getBroadcast(
+            context, nid + 3_000_000,
+            intentFor(context).setAction(ACTION_WOKE).putExtra(EXTRA_ALARM_ID, alarmId),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val prefs = Prefs(context)
-        prefs.scheduledCodes = prefs.scheduledCodes + c
+        val b = NotificationCompat.Builder(context, ReminderScheduler.CH_REMINDER)
+            .setSmallIcon(R.drawable.ic_stat_train)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setOnlyAlertOnce(true)
+            .addAction(0, "☀️ 일어났어요", woke)
+        if (pending) b.setOngoing(false)
+        if (Notifications.canPost(context)) {
+            try { NotificationManagerCompat.from(context).notify(nid, b.build()) } catch (_: SecurityException) {}
+        }
+    }
+
+    /** [☀️ 일어났어요] (다시 알림 대기 중): 예약된 다시 알림 취소 + 일어난 시각 기록 */
+    fun woke(context: Context, alarmId: Long) {
+        val nid = code(alarmId, STAGE_WAKE)
+        PendingIntent.getBroadcast(context, nid, intentFor(context), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            ?.let { context.getSystemService(AlarmManager::class.java).cancel(it); it.cancel() }
+        AlarmPlayer.stop(context)
+        AlarmRingService.stop(context)
+        NotificationManagerCompat.from(context).cancel(nid)
+        if (alarmId != TEST_ALARM_ID) Prefs(context).recordWake()
     }
 
     /** 이 회차가 끝났을 때: 한 번만 알람이면 끄고, 반복이면 다음 회차 예약 */
@@ -307,7 +401,6 @@ object DepartureAlarm {
                 NotificationManagerCompat.from(context).cancel(nid)
                 AlarmRingService.start(
                     context, alarmId, stage, leaveAt, title, text, a.sound, snoozeCount,
-                    speech = over?.speech?.takeIf { prefs.voiceGuide },
                 )
             }
             STAGE_LEAVE -> {
@@ -326,10 +419,11 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
         if (intent.action == DepartureAlarm.ACTION_SNOOZE) {
             DepartureAlarm.snooze(
                 context, id, intent.getLongExtra("leaveAt", 0),
-                intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0), intent.getIntExtra("minutes", DepartureAlarm.SNOOZE_MIN),
+                intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0), intent.getBooleanExtra("auto", false),
             )
             return
         }
+        if (intent.action == DepartureAlarm.ACTION_WOKE) { DepartureAlarm.woke(context, id); return }
         if (intent.getBooleanExtra(DepartureAlarm.EXTRA_TEST, false)) {
             val stage = intent.getIntExtra("stage", DepartureAlarm.STAGE_WAKE)
             if (stage == DepartureAlarm.STAGE_LEAVE) {

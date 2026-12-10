@@ -22,7 +22,7 @@ object AlarmPlayer {
     private val ARRIVAL_PATTERN = LongArray(1 + ARRIVAL_PULSES * 2) { i -> if (i == 0) 0L else if (i % 2 == 1) 800L else 400L }
     /** 도착 알람 소리도 진동과 같이 끝남 */
     private val ARRIVAL_MAX_MS = ARRIVAL_PATTERN.sum()
-    private const val WAKE_MAX_MS = 5 * 60_000L
+    private const val WAKE_MAX_MS = 11 * 60_000L
     private val handler = Handler(Looper.getMainLooper())
     private var ringtone: Ringtone? = null
     private val stopRunnable = Runnable { stop(appContext ?: return@Runnable) }

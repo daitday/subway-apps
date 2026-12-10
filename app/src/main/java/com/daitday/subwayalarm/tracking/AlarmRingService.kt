@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.daitday.subwayalarm.R
+import com.daitday.subwayalarm.data.Prefs
 import com.daitday.subwayalarm.ui.AlarmRingActivity
 
 /**
@@ -47,8 +48,9 @@ class AlarmRingService : Service() {
         )
         val stop = PendingIntent.getBroadcast(
             this, 9101,
-            Intent(this, AlarmStopReceiver::class.java)
-                .putExtra("wake", stage == DepartureAlarm.STAGE_WAKE && alarmId != DepartureAlarm.TEST_ALARM_ID),
+            if (stage == DepartureAlarm.STAGE_WAKE)
+                Intent(this, DepartureAlarmReceiver::class.java).setAction(DepartureAlarm.ACTION_WOKE).putExtra(DepartureAlarm.EXTRA_ALARM_ID, alarmId)
+            else Intent(this, AlarmStopReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val b = NotificationCompat.Builder(this, CH_RING)
@@ -69,7 +71,8 @@ class AlarmRingService : Service() {
                     .putExtra(DepartureAlarm.EXTRA_SNOOZE, snoozeCount),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            b.addAction(0, "일어났어요", stop).addAction(0, "5분 뒤", snooze)
+            // 밀어서 닫기도 '다시 알림' (알람답게: 소리 멈춤 → 상황 설명 → 다시 울림)
+            b.addAction(0, "☀️ 일어났어요", stop).addAction(0, "😴 다시 알림", snooze).setDeleteIntent(snooze)
         } else {
             b.addAction(0, "알람 끄기", stop)
         }
@@ -81,24 +84,17 @@ class AlarmRingService : Service() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "subwayalarm:ring")
-            .apply { acquire(6 * 60_000L) }
+            .apply { acquire(11 * 60_000L) }
 
         if (stage == DepartureAlarm.STAGE_WAKE && sound != null) {
-            if (speech != null) {
-                // 다시 알림: '지금 안 일어나면 식사는 못 하고…'를 먼저 말하고 알람음
-                val gen = AlarmPlayer.generation
-                AlarmPlayer.short(this, false)
-                Voice.speak(this, speech, alarm = true, onDone = { if (AlarmPlayer.generation == gen) AlarmPlayer.wake(this, sound) })
-            } else AlarmPlayer.wake(this, sound)
-            // 아무도 안 끄면(음악이 끝나도) 3분 뒤 자동으로 5분 뒤 다시 — 나서야 할 시각 전까지만
+            // 같은 벨(내 mp3 포함)로 다시 울림
+            AlarmPlayer.wake(this, sound)
+            // 아무도 안 끄면(음악이 끝나도) 정한 '울림' 시간 뒤 다시 알림으로 넘어감 (설명 → 다시 울림)
             handler.removeCallbacksAndMessages(null)
-            if (alarmId != DepartureAlarm.TEST_ALARM_ID) handler.postDelayed({
-                if (TrackingState.state.value.alarmRinging &&
-                    System.currentTimeMillis() + DepartureAlarm.SNOOZE_MIN * 60_000L < leaveAt
-                ) {
-                    DepartureAlarm.snooze(this, alarmId, leaveAt, snoozeCount)
-                }
-            }, RING_WINDOW_MS)
+            val ringMs = (Prefs(this).alarms.firstOrNull { it.id == alarmId }?.ringMin ?: 3) * 60_000L
+            handler.postDelayed({
+                if (TrackingState.state.value.alarmRinging) DepartureAlarm.snooze(this, alarmId, leaveAt, snoozeCount, auto = true)
+            }, ringMs)
         } else AlarmPlayer.arrival(this, sound = true, maxMs = 60_000L)
         return START_NOT_STICKY
     }

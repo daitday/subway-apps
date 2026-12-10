@@ -385,9 +385,22 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
 
                 // ④ 알림 종류
                 EditSection {
-                    ToggleRow("⏰ 기상 알람", "끌 때까지 울림 · 5분 뒤 다시 · 준비 단계마다 알림", draft.wakeOn) { draft = draft.copy(wakeOn = it) }
+                    ToggleRow(
+                        "⏰ 기상 알람",
+                        "${draft.ringMin}분 울림 · " + (if (draft.snoozeMax > 0) "${draft.snoozeMin}분 간격 ${draft.snoozeMax}번 다시" else "다시 알림 없음") + " · 준비 단계마다 알림",
+                        draft.wakeOn,
+                    ) { draft = draft.copy(wakeOn = it) }
                     if (draft.wakeOn) {
                         PickRow("🔔 기상벨", WakeSound.displayName(context, draft.sound, draft.soundName)) { pickingSound = true }
+                        // 다시 알림(스누즈) 설정
+                        Text("😴 다시 알림", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                        Text("끄기·밀어서 닫기를 하면 소리가 멈추고, 비서처럼 지금 상황을 말해 준 뒤 정한 간격 뒤에 같은 벨로 다시 울려요. [☀️ 일어났어요]를 누르면 완전히 꺼져요.",
+                            fontSize = 12.sp, color = AppColors.TextSecondary)
+                        ChipLine("간격", listOf(5, 10, 15), draft.snoozeMin, { "${it}분" }) { draft = draft.copy(snoozeMin = it) }
+                        ChipLine("횟수", listOf(0, 1, 2, 3, 5, 10), draft.snoozeMax, { if (it == 0) "안 함" else "${it}번" }) { draft = draft.copy(snoozeMax = it) }
+                        ChipLine("울림", listOf(1, 3, 5, 10), draft.ringMin, { "${it}분" }) { draft = draft.copy(ringMin = it) }
+                        Text("한 번 울릴 때 '울림' 시간 동안 울리고, 안 끄면 다시 알림으로 넘어가요. 나서야 할 시각이 되면 더 미루지 않아요.",
+                            fontSize = 11.sp, color = AppColors.TextSecondary)
                     }
                     HorizontalDivider(color = AppColors.Outline.copy(alpha = 0.4f))
                     ToggleRow("🚪 출발 알림", "5분 전 · 지금 나서세요(알람) · 누르면 추적 시작", draft.departOn) { draft = draft.copy(departOn = it) }
@@ -715,4 +728,17 @@ private fun PrepMinutesDialog(item: RoutineItem, onSave: (String, Int) -> Unit, 
         confirmButton = { TextButton(onClick = { onSave(label.trim(), minutes ?: item.minutes) }, enabled = minutes != null) { Text("확인") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
+}
+
+
+/** 라벨 + 칩 한 줄 (다시 알림 설정용) */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ChipLine(label: String, values: List<Int>, selected: Int, text: (Int) -> String, onPick: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.width(40.dp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            values.forEach { v -> FilterChip(selected = selected == v, onClick = { onPick(v) }, label = { Text(text(v)) }) }
+        }
+    }
 }

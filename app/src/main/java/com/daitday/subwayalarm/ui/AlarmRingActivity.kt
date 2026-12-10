@@ -64,6 +64,13 @@ class AlarmRingActivity : ComponentActivity() {
         val isWake = stage == DepartureAlarm.STAGE_WAKE
         val snoozeCount = intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0)
 
+        // 뒤로 가기로 닫아도 '다시 알림' (끄려면 [일어났어요])
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isWake) DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt, snoozeCount) else AlarmPlayer.stop(this@AlarmRingActivity)
+                finish()
+            }
+        })
         setContent {
             SubwayTheme {
                 val tracking by TrackingState.state.collectAsStateWithLifecycle()
@@ -90,33 +97,31 @@ class AlarmRingActivity : ComponentActivity() {
                         Spacer(Modifier.height(48.dp))
                         if (isWake) {
                             BigAction("☀️ 일어났어요", AppColors.Accent) {
-                                // 아침 준비 학습: 일어난 시각 기록 (테스트 알람 제외)
-                                if (alarmId != DepartureAlarm.TEST_ALARM_ID) com.daitday.subwayalarm.data.Prefs(this@AlarmRingActivity).recordWake()
-                                AlarmPlayer.stop(this@AlarmRingActivity); finish()
+                                // 완전히 끄기: 다시 알림 취소 + 일어난 시각 기록(아침 준비 학습)
+                                DepartureAlarm.woke(this@AlarmRingActivity, alarmId); finish()
                             }
                             Spacer(Modifier.height(14.dp))
-                            // 더 자면 무엇을 못 하는지 미리 보여주고, 5분 단위로 다시 알림
+                            // 다시 알림: 소리 멈춤 → 비서가 상황 설명 → 정한 간격 뒤 같은 벨로 다시
+                            val alarm = remember { com.daitday.subwayalarm.data.Prefs(this@AlarmRingActivity).alarms.firstOrNull { it.id == alarmId } }
+                            val gap = alarm?.snoozeMin ?: DepartureAlarm.SNOOZE_MIN
+                            val max = alarm?.snoozeMax ?: 1
                             val canSnooze = alarmId == DepartureAlarm.TEST_ALARM_ID ||
-                                System.currentTimeMillis() + DepartureAlarm.SNOOZE_MIN * 60_000L < leaveAt
+                                (snoozeCount < max && System.currentTimeMillis() + gap * 60_000L < leaveAt)
                             if (canSnooze) {
-                                val after5 = remember(now.minute) { com.daitday.subwayalarm.tracking.Oversleep.forAlarm(this@AlarmRingActivity, alarmId, leaveAt, 5) }
-                                val after10 = remember(now.minute) { com.daitday.subwayalarm.tracking.Oversleep.forAlarm(this@AlarmRingActivity, alarmId, leaveAt, 10) }
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Box(Modifier.weight(1f)) {
-                                        OutlinedAction("😴 5분 뒤") { DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt, snoozeCount, 5); finish() }
-                                    }
-                                    Box(Modifier.weight(1f)) {
-                                        OutlinedAction("😴 10분 뒤") { DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt, snoozeCount, 10); finish() }
-                                    }
+                                OutlinedAction("😴 ${gap}분 뒤 다시" + if (alarmId != DepartureAlarm.TEST_ALARM_ID) " (남은 ${max - snoozeCount}번)" else "") {
+                                    DepartureAlarm.snooze(this@AlarmRingActivity, alarmId, leaveAt, snoozeCount); finish()
                                 }
-                                after5?.let {
+                                val later = remember(now.minute) { com.daitday.subwayalarm.tracking.Oversleep.forAlarm(this@AlarmRingActivity, alarmId, leaveAt, gap) }
+                                later?.let {
                                     Spacer(Modifier.height(10.dp))
-                                    Text("5분 더 자면: ${if (it.ok) "아직 괜찮아요" else it.text}", fontSize = 14.sp, color = if (it.ok) AppColors.TextSecondary else Color(0xFFFFB74D), textAlign = TextAlign.Center)
-                                }
-                                after10?.let {
-                                    Text("10분 더 자면: ${if (it.ok) "아직 괜찮아요" else it.text}", fontSize = 14.sp, color = if (it.ok) AppColors.TextSecondary else Color(0xFFFF8A80), textAlign = TextAlign.Center)
+                                    Text("${gap}분 더 자면: ${if (it.ok) "아직 계획대로 준비할 수 있어요" else it.text}", fontSize = 14.sp,
+                                        color = if (it.ok) AppColors.TextSecondary else Color(0xFFFFB74D), textAlign = TextAlign.Center)
                                 }
                             } else {
+                                Text(if (snoozeCount >= max) "다시 알림을 다 썼어요. 지금 일어나세요!" else "더 자면 늦어요. 지금 일어나세요!",
+                                    fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
+                            }
+                        } else {
                                 Text("더 자면 늦어요. 지금 일어나세요!", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFF8A80))
                             }
                         } else {

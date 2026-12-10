@@ -19,6 +19,12 @@ data class AlarmItem(
     val departOn: Boolean = true,
     val sound: String = "builtin:wake_chime",
     val soundName: String = "",
+    /** 다시 알림 간격(분) */
+    val snoozeMin: Int = 5,
+    /** 다시 알림 횟수 (0 = 안 함) */
+    val snoozeMax: Int = 3,
+    /** 한 번 울릴 때 몇 분 동안 울릴지 (안 끄면 그 뒤 다시 알림으로 넘어감) */
+    val ringMin: Int = 3,
     val bufferMin: Int = 5,
     /** 저장한 경로(즐겨찾기) id. null = 지금 '내 경로' */
     val favoriteId: Long? = null,
@@ -127,6 +133,7 @@ data class AlarmItem(
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("enabled", enabled).put("name", name).put("target", targetMinute).put("days", days)
         .put("wake", wakeOn).put("depart", departOn).put("sound", sound).put("soundName", soundName)
+        .put("snoozeMin", snoozeMin).put("snoozeMax", snoozeMax).put("ringMin", ringMin)
         .put("buffer", bufferMin).put("fav", favoriteId ?: JSONObject.NULL)
         .put("offset", offsetSec).put("routine", routineMin).put("summary", summary)
         .put("hasTarget", hasTarget).put("homeWalk", homeWalkSec).put("firstWait", firstWaitSec)
@@ -139,6 +146,7 @@ data class AlarmItem(
             id = o.getLong("id"),
             enabled = o.optBoolean("enabled", true),
             name = o.optString("name"),
+            snoozeMin = o.optInt("snoozeMin", 5), snoozeMax = o.optInt("snoozeMax", 3), ringMin = o.optInt("ringMin", 3),
             targetMinute = o.optInt("target", 540),
             days = o.optInt("days", Favorite.WEEKDAYS),
             wakeOn = o.optBoolean("wake", true),
