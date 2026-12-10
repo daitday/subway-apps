@@ -262,8 +262,7 @@ private fun dayWord(d: java.time.LocalDate): String {
  * 알람 편집: 바꾼 내용은 [저장]을 눌러야 적용돼요.
  * 하단 고정 [삭제] [취소] [저장], 저장 안 하고 나가면 확인.
  */
-@OptIn(ExperimentalMaterial3Api::class)
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
     val context = LocalContext.current
