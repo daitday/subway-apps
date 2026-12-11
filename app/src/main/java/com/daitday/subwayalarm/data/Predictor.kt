@@ -22,6 +22,9 @@ object Predictor {
     private const val RECENCY = 0.85
     private const val SHRINK = 2.0
 
+    /** 탈것 구간 하나의 계획 vs 실제 (분): 타는 곳 도착 → 내리는 곳 도착 = 대기 + 타고 가는 시간 */
+    data class Seg(val key: String, val label: String, val waitKey: String, val planned: Int, val actual: Int, val plannedWait: Int)
+
     data class Trip(
         val day: Long,
         val dow: Int,
@@ -30,6 +33,11 @@ object Predictor {
         val arriveDelay: Int,
         /** 그날 예측으로 이미 앞당긴 분 */
         val applied: Int,
+        /** 구간별 계획 vs 실제 */
+        val segs: List<Seg> = emptyList(),
+        /** 나선 뒤 도착까지 계획 소요 / 실제 소요 (분, -1 = 모름) */
+        val plannedTotal: Int = -1,
+        val actualTotal: Int = -1,
     ) {
         /** 예측이 없었다면 도착 목표보다 몇 분 늦었을지 */
         val y: Int get() = arriveDelay + applied
@@ -49,7 +57,12 @@ object Predictor {
         val arr = runCatching { JSONArray(sp(c).getString("trips_$favId", "[]")) }.getOrDefault(JSONArray())
         return (0 until arr.length()).mapNotNull { i ->
             arr.optJSONObject(i)?.let {
-                Trip(it.optLong("d"), it.optInt("w"), it.optString("wx"), it.optInt("ld"), it.optInt("ad"), it.optInt("ap"))
+                val sa = it.optJSONArray("segs")
+                val segs = if (sa == null) emptyList() else (0 until sa.length()).mapNotNull { j ->
+                    sa.optJSONObject(j)?.let { g -> Seg(g.optString("k"), g.optString("l"), g.optString("wk"), g.optInt("p"), g.optInt("a"), g.optInt("pw")) }
+                }
+                Trip(it.optLong("d"), it.optInt("w"), it.optString("wx"), it.optInt("ld"), it.optInt("ad"), it.optInt("ap"),
+                    segs, it.optInt("pt", -1), it.optInt("at", -1))
             }
         }
     }
@@ -59,7 +72,12 @@ object Predictor {
         val list = trips(c, favId).filterNot { it.day == t.day } + t
         val arr = JSONArray()
         list.sortedBy { it.day }.takeLast(KEEP).forEach {
-            arr.put(JSONObject().put("d", it.day).put("w", it.dow).put("wx", it.weather).put("ld", it.leaveDelay).put("ad", it.arriveDelay).put("ap", it.applied))
+            val sa = JSONArray()
+            it.segs.forEach { g -> sa.put(JSONObject().put("k", g.key).put("l", g.label).put("wk", g.waitKey).put("p", g.planned).put("a", g.actual).put("pw", g.plannedWait)) }
+            arr.put(
+                JSONObject().put("d", it.day).put("w", it.dow).put("wx", it.weather).put("ld", it.leaveDelay).put("ad", it.arriveDelay).put("ap", it.applied)
+                    .put("segs", sa).put("pt", it.plannedTotal).put("at", it.actualTotal)
+            )
         }
         sp(c).edit().putString("trips_$favId", arr.toString()).apply()
     }

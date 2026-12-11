@@ -531,13 +531,52 @@ class TrackingService : Service() {
         val startedAt = prefs.tripBaseline?.getOrNull(0) ?: now
         val leaveDelay = Math.round((startedAt - plannedStartWall) / 60_000.0).toInt().coerceIn(-90, 90)
         val today = java.time.LocalDate.now()
+        // 구간별 계획 vs 실제: 타는 곳 도착 → 내리는 곳 도착 (확인된 시각만)
+        val b = built
+        val t = tracker
+        val ov = prefs.legMinutes()
+        val segs = mutableListOf<com.daitday.subwayalarm.data.Predictor.Seg>()
+        var plannedTotal = -1
+        if (b != null && t != null) {
+            plannedTotal = Math.round(b.totalSeconds(ov) / 60.0).toInt()
+            val times = t.firstSeen.toMutableMap()
+            route?.stops?.lastIndex?.let { last -> times.putIfAbsent(last, SystemClock.elapsedRealtime()) }
+            b.items.forEachIndexed { i, item ->
+                if (item.kind != com.daitday.subwayalarm.data.TimeItem.Kind.RIDE) return@forEachIndexed
+                val s0 = times[item.start] ?: return@forEachIndexed
+                val e0 = times[item.end] ?: return@forEachIndexed
+                if (e0 <= s0) return@forEachIndexed
+                val waitItem = b.items.getOrNull(i - 1)?.takeIf { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.WAIT }
+                val pw = waitItem?.let { b.itemSeconds(it, ov) } ?: 0
+                val pr = b.itemSeconds(item, ov)
+                segs += com.daitday.subwayalarm.data.Predictor.Seg(
+                    item.key, "${item.label} ${item.detail.substringBefore(" ·")}".trim().take(40), waitItem?.key.orEmpty(),
+                    Math.round((pw + pr) / 60.0).toInt(), Math.round((e0 - s0) / 60_000.0).toInt(), Math.round(pw / 60.0).toInt(),
+                )
+            }
+        }
+        val actualTotal = Math.round((now - startedAt) / 60_000.0).toInt()
         com.daitday.subwayalarm.data.Predictor.record(
             this, tripFavId,
             com.daitday.subwayalarm.data.Predictor.Trip(
                 today.toEpochDay(), today.dayOfWeek.value, DepartureAlarm.weatherKindFor(prefs, tripFavId, today),
-                leaveDelay, arriveDelay, tripApplied,
+                leaveDelay, arriveDelay, tripApplied, segs, plannedTotal, actualTotal.takeIf { plannedTotal > 0 } ?: -1,
             ),
         )
+        // 🤖 3번 이상 모인 구간은 실제에 맞춰 구간 시간 보정
+        val changes = com.daitday.subwayalarm.data.Calibrator.run(
+            this, tripFavId, ov,
+            rideDefault = { key -> b?.items?.firstOrNull { it.key == key }?.let { Math.round(b.itemSeconds(it, emptyMap()) / 60.0).toInt() } },
+            save = { prefs.saveLegMinutes(it) },
+        )
+        val n = com.daitday.subwayalarm.data.Predictor.trips(this, tripFavId).size
+        val name = prefs.favorites().firstOrNull { it.id == tripFavId }?.title ?: "이 경로"
+        if (changes.isNotEmpty()) {
+            Notifications.schedule(
+                this, "🤖 '$name' ${n}번 분석 → 구간 시간 보정",
+                changes.joinToString(" · ") { "${it.label} ${it.fromShown}→${it.to}분" } + " · 다음 알람부터 반영돼요",
+            )
+        }
         runCatching { DepartureAlarm.schedule(this) }   // 내일 알람부터 바로 반영
     }
 

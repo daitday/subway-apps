@@ -784,6 +784,7 @@ private fun StatusBoard(
                         fontSize = 13.sp, color = AppColors.TextSecondary,
                     )
                 }
+                vm.aiSummary()?.let { Text(it, fontSize = 13.sp, color = AppColors.Lavender) }
                 if (saved != null && vm.aiPredict) {
                     vm.routePrediction(java.time.LocalDate.now())?.takeIf { it.minutes > 0 }?.let { p ->
                         Text("🤖 오늘은 ${p.minutes}분 일찍 나서세요 (알람에 반영됨)", fontSize = 14.sp, color = Color(0xFFFFC947))

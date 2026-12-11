@@ -70,6 +70,9 @@ class StationTracker(
 
     private fun setAnchor(index: Int, at: Long) { anchorIndex = index; anchorAt = at }
 
+    /** 역·정류장에 실제로 도착한 것이 확인된 첫 시각(elapsedRealtime). 추정은 넣지 않음 → 구간별 실제 소요 분석용 */
+    val firstSeen = mutableMapOf<Int, Long>()
+
     // ---------------- 첫 버스 탑승 시각 기록 (학습용) ----------------
     private var watchStart = -1
     private var watchEnd = -1
@@ -125,6 +128,7 @@ class StationTracker(
         currentIndex = best
         confirmedIndex = best
         setAnchor(best, nowMs)
+        firstSeen.putIfAbsent(best, nowMs)
         estimated = false
         awaitingFirstFix = false
         return changed
@@ -148,6 +152,7 @@ class StationTracker(
         currentIndex = index
         confirmedIndex = index
         setAnchor(index, nowMs)   // 이 시각부터 대기 + 탑승
+        firstSeen.putIfAbsent(index, nowMs)
         estimated = false
         awaitingFirstFix = false
         return true

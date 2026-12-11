@@ -310,6 +310,72 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                 }
             }
 
+            // ---------- 📊 경로별 기록·정확도·보정 ----------
+            item {
+                DevCard("📊 경로별 기록 · 정확도 · AI 보정") {
+                    refresh
+                    var pick by remember { mutableStateOf(vm.favoriteForCurrent()?.id ?: vm.favorites.firstOrNull()?.id) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🤖 도착할 때마다 자동 보정", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = vm.aiCalibrate, onCheckedChange = { vm.changeAiCalibrate(it) })
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(vm.favorites) { f -> FilterChip(selected = pick == f.id, onClick = { pick = f.id }, label = { Text(f.title) }) }
+                    }
+                    val favId = pick
+                    if (favId == null) Text("저장한 경로가 없어요", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    else {
+                        val st = vm.routeStats(favId)
+                        Text(
+                            "기록 ${st.trips}번 · 🎯 정시 도착 ${st.onTime}/${st.trips}" +
+                                (st.mae?.let { " · 소요 예측 오차 평균 ±${"%.1f".format(it)}분" } ?: "") +
+                                (st.avgTotalErr?.let { " (실제가 ${if (it >= 0) "+" else ""}${"%.1f".format(it)}분)" } ?: "") +
+                                (st.avgLeaveDelay?.let { " · 출발 지연 평균 ${"%.1f".format(it)}분" } ?: ""),
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        )
+                        if (st.segs.isNotEmpty()) {
+                            Text("구간별 (대기+탑승) 계획 → 실제 중앙값", fontSize = 12.sp, color = AppColors.TextSecondary)
+                            st.segs.forEach { g ->
+                                val diff = g.median - g.planned
+                                Text(
+                                    "  ${g.label}: ${g.planned}분 → ${g.median}분 (${g.n}번)" + if (kotlin.math.abs(diff) >= 2) "  ⚠ ${if (diff > 0) "+" else ""}$diff" else "",
+                                    fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                                    color = if (kotlin.math.abs(diff) >= 2) Color(0xFFFFB74D) else AppColors.TextPrimary,
+                                )
+                            }
+                        }
+                        val log = vm.calibLog(favId)
+                        if (log.isNotEmpty()) {
+                            Text("보정 기록", fontSize = 12.sp, color = AppColors.TextSecondary)
+                            log.takeLast(6).reversed().forEach { c ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "  ${fmt(c.at).drop(5)} ${c.label} ${c.fromShown}→${c.to}분",
+                                        fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(onClick = { vm.undoCalibration(favId, c); refresh++; note("보정 되돌림: ${c.label}") }) { Text("되돌리기", fontSize = 12.sp) }
+                                }
+                            }
+                        }
+                        val trips = vm.routeTripsOf(favId)
+                        if (trips.isNotEmpty()) {
+                            Text("최근 기록", fontSize = 12.sp, color = AppColors.TextSecondary)
+                            trips.takeLast(8).reversed().forEach { t ->
+                                Text(
+                                    "  ${LocalDate.ofEpochDay(t.day).toString().drop(5)} ${"월화수목금토일"[t.dow - 1]} ${t.weather.ifEmpty { "맑음" }} · 출발 ${sgn(t.leaveDelay)} · 목표 대비 ${sgn(t.arriveDelay)}" +
+                                        (if (t.plannedTotal > 0) " · 소요 ${t.plannedTotal}→${t.actualTotal}분" else ""),
+                                    fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DevButton("지금 보정 분석", Modifier.weight(1f)) { vm.runCalibrationNow(favId); refresh++; note("보정 분석 실행") }
+                            DevButton("이 경로 기록 지우기", Modifier.weight(1f)) { vm.clearRouteRecords(favId); refresh++; note("경로 기록 지움") }
+                        }
+                    }
+                }
+            }
+
             // ---------- 🤖 AI 예측 학습 데이터 ----------
             item {
                 DevCard("🤖 AI 예측 학습 데이터 (지금 경로)") {
@@ -387,6 +453,8 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
     LaunchedEffect(Unit) { vm.refreshAlarms() }
 }
+
+private fun sgn(m: Int) = if (m > 0) "+${m}분" else if (m < 0) "${m}분" else "정시"
 
 private fun fmt(ms: Long): String =
     Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime().toString().replace('T', ' ').take(16)

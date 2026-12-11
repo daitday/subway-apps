@@ -619,13 +619,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return com.daitday.subwayalarm.data.Predictor.trips(getApplication(), f.id)
     }
 
+    // ---- 🤖 AI 보정 (경로별 기록 분석) ----
+    var aiCalibrate by mutableStateOf(com.daitday.subwayalarm.data.Calibrator.enabled(app))
+        private set
+    fun changeAiCalibrate(on: Boolean) { aiCalibrate = on; com.daitday.subwayalarm.data.Calibrator.setEnabled(getApplication(), on) }
+
+    fun routeStats(favId: Long): com.daitday.subwayalarm.data.Calibrator.Stats { aiTick; return com.daitday.subwayalarm.data.Calibrator.stats(getApplication(), favId) }
+    fun routeTripsOf(favId: Long): List<com.daitday.subwayalarm.data.Predictor.Trip> { aiTick; return com.daitday.subwayalarm.data.Predictor.trips(getApplication(), favId) }
+    fun calibLog(favId: Long): List<com.daitday.subwayalarm.data.Calibrator.Change> { aiTick; return com.daitday.subwayalarm.data.Calibrator.log(getApplication(), favId) }
+
+    fun undoCalibration(favId: Long, c: com.daitday.subwayalarm.data.Calibrator.Change) {
+        com.daitday.subwayalarm.data.Calibrator.undo(getApplication(), favId, c, legMinutes) { prefs.saveLegMinutes(it); legMinutes = it }
+        aiTick++; rescheduleDeparture()
+        message = "↩ '${c.label}' 보정을 되돌렸어요 (${c.to}→${c.fromShown}분)"
+    }
+
+    /** 관리자: 그 경로 기록에서 지금 바로 보정 분석 실행 */
+    fun runCalibrationNow(favId: Long) {
+        val fav = favorites.firstOrNull { it.id == favId } ?: return
+        val b = fav.effectivePlan().build(data)
+        val ch = com.daitday.subwayalarm.data.Calibrator.run(
+            getApplication(), favId, legMinutes,
+            rideDefault = { key -> b.items.firstOrNull { it.key == key }?.let { Math.round(b.itemSeconds(it, emptyMap()) / 60.0).toInt() } },
+            save = { prefs.saveLegMinutes(it); legMinutes = it },
+        )
+        aiTick++; rescheduleDeparture()
+        message = if (ch.isEmpty()) "보정할 구간이 없어요 (3번 이상 기록 + 2분 이상 차이일 때 보정)" else "🤖 보정: " + ch.joinToString { "${it.label} ${it.fromShown}→${it.to}분" }
+    }
+
+    fun clearRouteRecords(favId: Long) {
+        com.daitday.subwayalarm.data.Predictor.clear(getApplication(), favId)
+        com.daitday.subwayalarm.data.Calibrator.clear(getApplication(), favId)
+        aiTick++; rescheduleDeparture()
+    }
+
+    /** 현황판 한 줄: '🤖 출근 3번 분석 · 🎯 정시 2/3 · 구간 2곳 보정' / '🤖 분석 중 1/3' */
+    fun aiSummary(): String? {
+        aiTick
+        val f = favoriteForCurrent() ?: return null
+        val st = com.daitday.subwayalarm.data.Calibrator.stats(getApplication(), f.id)
+        if (st.trips < com.daitday.subwayalarm.data.Calibrator.MIN_SAMPLES) {
+            return "🤖 '${f.title}' 분석 중 ${st.trips}/${com.daitday.subwayalarm.data.Calibrator.MIN_SAMPLES} · 추적해서 도착하면 알아서 배워요"
+        }
+        val fixed = com.daitday.subwayalarm.data.Calibrator.log(getApplication(), f.id).map { it.key }.distinct().size
+        return "🤖 '${f.title}' ${st.trips}번 분석 · 🎯 정시 ${st.onTime}/${st.trips}" +
+            (st.mae?.let { " · 예측 오차 ±${"%.0f".format(it)}분" } ?: "") +
+            (if (fixed > 0) " · 구간 ${fixed}곳 보정" else "")
+    }
+
     /** 관리자: 예측 시험용 가짜 이동 기록 ([daysAgo]일 전, 목표보다 [late]분 늦음) */
     fun addFakeTrip(daysAgo: Int, late: Int, weather: String = "") {
         val f = favoriteForCurrent() ?: run { message = "저장한 경로를 불러온 뒤 해 주세요"; return }
         val d = java.time.LocalDate.now().minusDays(daysAgo.toLong())
+        // 첫 탈것 구간이 계획보다 late분 더 걸린 것으로 (보정 시험용)
+        val b = f.effectivePlan().build(data)
+        var first = true
+        val segs = b.items.mapIndexedNotNull { i, item ->
+            if (item.kind != com.daitday.subwayalarm.data.TimeItem.Kind.RIDE) return@mapIndexedNotNull null
+            val w = b.items.getOrNull(i - 1)?.takeIf { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.WAIT }
+            val pw = Math.round((w?.let { b.itemSeconds(it, legMinutes) } ?: 0) / 60.0).toInt()
+            val planned = pw + Math.round(b.itemSeconds(item, legMinutes) / 60.0).toInt()
+            val extra = if (first) late else 0
+            first = false
+            com.daitday.subwayalarm.data.Predictor.Seg(item.key, "${item.label} ${item.detail.substringBefore(" ·")}".trim().take(40), w?.key.orEmpty(), planned, planned + extra, pw)
+        }
+        val total = Math.round(b.totalSeconds(legMinutes) / 60.0).toInt()
         com.daitday.subwayalarm.data.Predictor.record(
             getApplication(), f.id,
-            com.daitday.subwayalarm.data.Predictor.Trip(d.toEpochDay(), d.dayOfWeek.value, weather, late, late, 0),
+            com.daitday.subwayalarm.data.Predictor.Trip(d.toEpochDay(), d.dayOfWeek.value, weather, late, late, 0, segs, total, total + late),
         )
         aiTick++; rescheduleDeparture()
     }
@@ -943,6 +1004,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 자동 추적이 앱 밖에서 '내 경로'를 바꿨으면 다시 읽음 (화면이 다시 보일 때) */
     private var seenPlanRev = prefs.planRev
     fun syncFromPrefs() {
+        // 🤖 도착 때 구간 시간이 보정됐을 수 있으니 항상 다시 읽음
+        prefs.legMinutes().let { if (it != legMinutes) { legMinutes = it; aiTick++ } }
         if (prefs.planRev == seenPlanRev) return
         seenPlanRev = prefs.planRev
         if (draft != null) return
