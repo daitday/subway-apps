@@ -705,7 +705,7 @@ private fun StatusBoard(
                 if (trackingThisRoute && journey != null && currentIndex != null) {
                     TrackingStatus(
                         journey.stops[currentIndex].station.name, journey.stops.lastIndex - currentIndex, tracking,
-                        if (tracking.remainingSec > 0) tracking.remainingSec else built.remainingSeconds(currentIndex, vm.legMinutes),
+                        if (tracking.remainingSec > 0) tracking.remainingSec else built.remainingSeconds(currentIndex, vm.effectiveLegs()),
                         onBoarded = {},
                     )
                 } else {

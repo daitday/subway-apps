@@ -641,10 +641,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val ch = com.daitday.subwayalarm.data.Calibrator.run(
             getApplication(), favId, legMinutes,
             rideDefault = { key -> b.items.firstOrNull { it.key == key }?.let { Math.round(b.itemSeconds(it, emptyMap()) / 60.0).toInt() } },
-            save = { prefs.saveLegMinutes(it); legMinutes = it },
         )
         aiTick++; rescheduleDeparture()
-        message = if (ch.isEmpty()) "보정할 구간이 없어요 (3번 이상 기록 + 2분 이상 차이일 때 보정)" else "🤖 보정: " + ch.joinToString { "${it.label} ${it.fromShown}→${it.to}분" }
+        message = if (ch.isEmpty()) "보정할 구간이 없어요 (같은 요일 3번 이상 기록 + 2분 이상 차이일 때 보정)"
+        else "🤖 보정: " + ch.joinToString { "${com.daitday.subwayalarm.data.Calibrator.dowName(it.dow)} ${it.label} ${it.fromShown}→${it.to}분" }
     }
 
     fun clearRouteRecords(favId: Long) {
@@ -653,18 +653,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         aiTick++; rescheduleDeparture()
     }
 
-    /** 현황판 한 줄: '🤖 출근 3번 분석 · 🎯 정시 2/3 · 구간 2곳 보정' / '🤖 분석 중 1/3' */
+    /** 이 경로·그날 요일에 쓸 구간 시간 (직접 입력 + 🤖 요일별 보정) */
+    fun effectiveLegs(date: java.time.LocalDate = java.time.LocalDate.now()): Map<String, Int> {
+        aiTick
+        val f = favoriteForCurrent() ?: return legMinutes
+        return com.daitday.subwayalarm.data.Calibrator.legsFor(getApplication(), f.id, date.dayOfWeek.value, legMinutes)
+    }
+
+    /** 현황판 한 줄: '🤖 출근 · 월요일 3번 분석 · 월요일 +5분 반영 · 🎯 정시 2/3' / '🤖 월요일 분석 중 1/3' */
     fun aiSummary(): String? {
         aiTick
         val f = favoriteForCurrent() ?: return null
-        val st = com.daitday.subwayalarm.data.Calibrator.stats(getApplication(), f.id)
-        if (st.trips < com.daitday.subwayalarm.data.Calibrator.MIN_SAMPLES) {
-            return "🤖 '${f.title}' 분석 중 ${st.trips}/${com.daitday.subwayalarm.data.Calibrator.MIN_SAMPLES} · 추적해서 도착하면 알아서 배워요"
+        val C = com.daitday.subwayalarm.data.Calibrator
+        val app = getApplication<Application>()
+        val dow = java.time.LocalDate.now().dayOfWeek.value
+        val dn = C.dowName(dow) + "요일"
+        val n = C.countFor(app, f.id, dow)
+        val st = C.stats(app, f.id)
+        val extra = C.extraMinFor(app, f.id, dow)
+        val ds = st.byDow.firstOrNull { it.dow == dow }
+        val head = if (n < C.MIN_SAMPLES) "🤖 '${f.title}' $dn 분석 중 $n/${C.MIN_SAMPLES}" + (if (st.trips > n) " (전체 ${st.trips}번)" else "")
+        else "🤖 '${f.title}' $dn ${n}번 분석"
+        val adj = when {
+            extra > 0 -> " · $dn +${extra}분 반영"
+            extra < 0 -> " · $dn ${extra}분 반영"
+            else -> ""
         }
-        val fixed = com.daitday.subwayalarm.data.Calibrator.log(getApplication(), f.id).map { it.key }.distinct().size
-        return "🤖 '${f.title}' ${st.trips}번 분석 · 🎯 정시 ${st.onTime}/${st.trips}" +
-            (st.mae?.let { " · 예측 오차 ±${"%.0f".format(it)}분" } ?: "") +
-            (if (fixed > 0) " · 구간 ${fixed}곳 보정" else "")
+        val ok = ds?.let { " · 🎯 정시 ${it.onTime}/${it.n}" } ?: ""
+        return head + adj + ok + if (n < C.MIN_SAMPLES && extra == 0) " · 도착하면 알아서 배워요" else ""
+    }
+
+    /** 관리자: 그 요일 날짜로 가짜 기록 [count]개 (요일별 보정 시험용) */
+    fun addFakeTripsOn(dow: Int, late: Int, count: Int = 3) {
+        val today = java.time.LocalDate.now()
+        val back = Math.floorMod(today.dayOfWeek.value - dow, 7).let { if (it == 0) 7 else it }
+        repeat(count) { i -> addFakeTrip(back + 7 * i, late) }
     }
 
     /** 관리자: 예측 시험용 가짜 이동 기록 ([daysAgo]일 전, 목표보다 [late]분 늦음) */
@@ -673,17 +696,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = java.time.LocalDate.now().minusDays(daysAgo.toLong())
         // 첫 탈것 구간이 계획보다 late분 더 걸린 것으로 (보정 시험용)
         val b = f.effectivePlan().build(data)
+        val ov = com.daitday.subwayalarm.data.Calibrator.legsFor(getApplication(), f.id, d.dayOfWeek.value, legMinutes)
         var first = true
         val segs = b.items.mapIndexedNotNull { i, item ->
             if (item.kind != com.daitday.subwayalarm.data.TimeItem.Kind.RIDE) return@mapIndexedNotNull null
             val w = b.items.getOrNull(i - 1)?.takeIf { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.WAIT }
-            val pw = Math.round((w?.let { b.itemSeconds(it, legMinutes) } ?: 0) / 60.0).toInt()
-            val planned = pw + Math.round(b.itemSeconds(item, legMinutes) / 60.0).toInt()
+            val pw = Math.round((w?.let { b.itemSeconds(it, ov) } ?: 0) / 60.0).toInt()
+            val planned = pw + Math.round(b.itemSeconds(item, ov) / 60.0).toInt()
             val extra = if (first) late else 0
             first = false
-            com.daitday.subwayalarm.data.Predictor.Seg(item.key, "${item.label} ${item.detail.substringBefore(" ·")}".trim().take(40), w?.key.orEmpty(), planned, planned + extra, pw)
+            // 실제 = 보정 전 원래 계획 + late (반복 시험해도 값이 계속 커지지 않게)
+            val orig = Math.round(((w?.let { b.itemSeconds(it, legMinutes) } ?: 0) + b.itemSeconds(item, legMinutes)) / 60.0).toInt()
+            com.daitday.subwayalarm.data.Predictor.Seg(item.key, "${item.label} ${item.detail.substringBefore(" ·")}".trim().take(40), w?.key.orEmpty(), planned, orig + extra, pw)
         }
-        val total = Math.round(b.totalSeconds(legMinutes) / 60.0).toInt()
+        val total = Math.round(b.totalSeconds(ov) / 60.0).toInt()
         com.daitday.subwayalarm.data.Predictor.record(
             getApplication(), f.id,
             com.daitday.subwayalarm.data.Predictor.Trip(d.toEpochDay(), d.dayOfWeek.value, weather, late, late, 0, segs, total, total + late),
@@ -1196,6 +1222,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setLegMinutes(key: String, minutes: Int?) {
+        // 직접 입력이 우선: 그 구간의 🤖 보정은 지움
+        com.daitday.subwayalarm.data.Calibrator.forgetKey(getApplication(), favorites.map { it.id }, key)
+        aiTick++
         legMinutes = if (minutes == null) legMinutes - key else legMinutes + (key to minutes)
         prefs.saveLegMinutes(legMinutes)
         rescheduleDeparture()

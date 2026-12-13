@@ -143,7 +143,8 @@ object DepartureAlarm {
             if (!a.enabled || !a.hasTarget || (!a.wakeOn && !a.departOn)) continue
             val baseLeave = nextLeave(a, now) ?: continue
             // 🤖 AI 예측: 이 경로·요일·날씨라면 평소보다 몇 분 일찍 나서야 하는지 (기록 3번부터)
-            val leave = baseLeave.minusMinutes(predictFor(context, prefs, a, baseLeave.toLocalDate()).toLong())
+            // + 🤖 요일별 보정(예: 월요일은 버스가 5분 더 걸림)
+            val leave = baseLeave.minusMinutes(earlyFor(context, prefs, a, baseLeave.toLocalDate()).toLong())
             val leaveMs = leave.atZone(zone).toInstant().toEpochMilli()
             // 이 알람의 준비 항목(씻기·식사…) + 그날 비·눈이면 날씨 항목만큼 더 일찍
             val routine = prepFor(prefs, a).take(MAX_STEPS)
@@ -300,6 +301,11 @@ object DepartureAlarm {
     fun weatherKindFor(prefs: Prefs, favId: Long, date: java.time.LocalDate): String =
         prefs.alarms.filter { it.favoriteId == favId }.mapNotNull { prefs.weatherFor(it.id) }
             .firstOrNull { it.day == date.toEpochDay() }?.kind.orEmpty()
+
+    /** 🤖 그날 앞당길 분 = 지각 예측 + 그 요일 구간 보정 (계획보다 더 걸리는 분) */
+    fun earlyFor(context: Context, prefs: Prefs, a: AlarmItem, date: java.time.LocalDate): Int =
+        predictFor(context, prefs, a, date) +
+            (a.favoriteId?.let { com.daitday.subwayalarm.data.Calibrator.extraMinFor(context, it, date.dayOfWeek.value) } ?: 0)
 
     /** 🤖 그날 앞당길 분 (예측을 껐거나 기록이 부족하면 0) */
     fun predictFor(context: Context, prefs: Prefs, a: AlarmItem, date: java.time.LocalDate): Int {

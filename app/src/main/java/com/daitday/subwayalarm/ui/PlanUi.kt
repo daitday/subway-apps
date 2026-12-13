@@ -248,10 +248,14 @@ data class TimeCalc(
 )
 
 fun timePlanCalc(ctx: android.content.Context, vm: AppViewModel, built: BuiltPlan, now: LocalTime = LocalTime.now()): TimeCalc {
-    val rawOverrides = vm.legMinutes
     val byArrival = vm.planByArrival
     val baseMinute = vm.planMinute
     val buffer = if (byArrival) vm.bufferMinutes else 0
+    // 🤖 요일별 보정: 오늘 시각이 이미 지났으면 내일 요일 기준
+    val firstGuess = if (byArrival) LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong())
+        .minusSeconds(built.totalSeconds(vm.legMinutes).toLong()).minusMinutes(buffer.toLong()) else null
+    val planDay = if (firstGuess != null && now.isAfter(firstGuess)) java.time.LocalDate.now().plusDays(1) else java.time.LocalDate.now()
+    val rawOverrides = vm.effectiveLegs(planDay)
     val start0: LocalTime = if (byArrival) {
         LocalTime.of(0, 0).plusMinutes(baseMinute.coerceAtLeast(0).toLong())
             .minusSeconds(built.totalSeconds(rawOverrides).toLong()).minusMinutes(buffer.toLong())

@@ -200,18 +200,54 @@ class StationTracker(
 
     // ---------------- 4. 지하철 정차(가속도) ----------------
 
-    /** 달리다 멈춤 = 역 정차로 보고 한 역(시간상 가장 그럴듯한 역)으로 진행 */
+    /** 가속도로 확인한 지하철 정차 횟수 (1번이라도 잡히면 정차 신호를 믿고, 시간만으로는 늦게 넘김) */
+    var trainStops = 0
+        private set
+    /** 관리자 화면용: 마지막 정차 판단 */
+    var lastStopNote = ""
+        private set
+
+    /**
+     * 지하철 위치 (GPS 없음): 시간표 + '역마다 최대 1분 지연' 범위 + 가속도 정차.
+     *
+     * 지하철은 정해진 선로를 달려서 역 사이 시간이 거의 일정하고, 늦어지는 건 앞 열차 때문에 역·터널에서
+     * 잠깐 서는 것뿐이에요(한 번에 최대 약 1분). 그래서 k번째 다음 역에 도착하는 시각은
+     *   이르면  계획 − 12%(최소 20초)
+     *   늦으면  계획 + 1분 × 지난 역 수(최대 3분)
+     * 범위 안에 있어요. 정차가 잡히면 이 범위에 드는 역 중 '계획 + 보통 지연(역당 15초)'에 가장 가까운 역으로 정하고,
+     * 범위보다 이른 정차는 터널에서 앞차를 기다린 것으로 보고 무시해요. 정차한 역을 새 기준점으로 삼아 오차가 쌓이지 않아요.
+     */
     fun onTrainStop(nowMs: Long): Boolean {
         if (awaitingFirstFix || anchorIndex >= lastIndex || !isSubwayRide(anchorIndex)) return false
-        val elapsed = (nowMs - anchorAt) / 1000.0
-        // 첫 구간의 절반도 안 지났으면 신호 대기 등으로 보고 무시
-        if (elapsed < seg(anchorIndex) * 0.5) return false
-        // 기준점부터 시간상 가장 가까운 역을 고름 (최소 한 역)
-        var idx = anchorIndex + 1
-        var acc = seg(anchorIndex)
-        while (idx < lastIndex && isSubwayRide(idx) && acc + seg(idx) * 0.5 < elapsed) { acc += seg(idx); idx++ }
-        currentIndex = idx
-        setAnchor(idx, nowMs)
+        val stopAt = nowMs - STOP_CONFIRM_LAG_MS   // 멈춘 뒤 확인까지 걸린 시간만큼 앞당김
+        val elapsed = (stopAt - anchorAt) / 1000.0
+        // 이미 추정으로 넘긴 역이면 그 역에 정차한 것일 수 있음 (뒤로는 안 감)
+        val minTarget = if (estimated && currentIndex > anchorIndex) currentIndex else currentIndex + 1
+        var k = anchorIndex
+        var acc = 0.0
+        var j = 0
+        var best = -1
+        var bestErr = Double.MAX_VALUE
+        while (k < lastIndex && isSubwayRide(k)) {
+            acc += seg(k); j++
+            val target = k + 1
+            val early = maxOf(EARLY_MIN_SEC, acc * EARLY_FRACTION)
+            val late = HOLD_MAX_SEC * minOf(j, HOLD_STACK) + LATE_GRACE_SEC
+            if (acc - early > elapsed) break
+            if (target >= minTarget && elapsed <= acc + late) {
+                val err = kotlin.math.abs(elapsed - (acc + EXP_HOLD_SEC * j))
+                if (err < bestErr) { best = target; bestErr = err }
+            }
+            k++
+        }
+        if (best < 0) {
+            lastStopNote = "정차 무시: 역 사이(앞차 대기)로 봄 · 기준 ${route.stops[anchorIndex].station.name} +${elapsed.toInt()}초"
+            return false
+        }
+        trainStops++
+        lastStopNote = "정차 → ${route.stops[best].station.name} (기준 +${elapsed.toInt()}초)"
+        currentIndex = best
+        setAnchor(best, stopAt)
         estimated = true
         return true
     }
@@ -229,12 +265,20 @@ class StationTracker(
         }
         if (!estimateWhenNoFix || currentIndex >= lastIndex) return false
         val elapsed = (nowMs - anchorAt) / 1000.0
+        // 지하철 구간은 '역마다 보통 15초 지연'을 더해 넘김.
+        // 정차 감지가 동작 중이면 정차 신호를 기다리고, '최대 지연(역당 1분, 최대 3분)'이 지나도 없을 때만 시간으로 넘김
+        val trustStops = trainStops > 0
         var idx = anchorIndex
         var acc = 0.0
+        var hold = 0.0
+        var j = 0
         while (idx < lastIndex) {
-            val s = seg(idx) * paceAt(idx)
-            if (acc + s > elapsed) break
-            acc += s
+            acc += seg(idx) * paceAt(idx)
+            if (isSubwayRide(idx)) {
+                j++
+                hold = if (trustStops) HOLD_MAX_SEC * minOf(j, HOLD_STACK) else EXP_HOLD_SEC * j
+            }
+            if (acc + hold > elapsed) break
             idx++
         }
         if (idx > currentIndex) {
@@ -255,5 +299,16 @@ class StationTracker(
         const val BUS_MAX_RADIUS_M = 300.0
         const val DEFAULT_SEGMENT_SEC = 120.0
         const val MIN_SEGMENT_SEC = 30.0
+        /** 앞 열차 때문에 한 번에 늦어지는 최대 시간 (역·터널 대기) */
+        const val HOLD_MAX_SEC = 60.0
+        /** 최대 지연을 몇 역까지 쌓을지 (연달아 모든 역에서 1분씩 서는 일은 드묾) */
+        const val HOLD_STACK = 3
+        /** 보통 지연 (역당) */
+        const val EXP_HOLD_SEC = 15.0
+        const val EARLY_FRACTION = 0.12
+        const val EARLY_MIN_SEC = 20.0
+        const val LATE_GRACE_SEC = 20.0
+        /** 가속도: 조용해진 뒤 정차로 확인하기까지 (MotionSensors.STOP_CONFIRM_MS) */
+        const val STOP_CONFIRM_LAG_MS = 8_000L
     }
 }

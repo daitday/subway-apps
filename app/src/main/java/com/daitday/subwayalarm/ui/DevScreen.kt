@@ -274,7 +274,8 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                     Text(
                         "추적: ${if (tracking.active) "켜짐" else "꺼짐"} · 위치 ${tracking.stationNames.getOrNull(tracking.currentIndex) ?: "-"}" +
                             "${if (tracking.estimated) "(추정)" else ""} · 정확도 ${tracking.accuracy?.let { "${it.toInt()}m" } ?: "-"}\n" +
-                            "출발 감지 대기 ${tracking.awaitingFirstFix} · 속도비 ${tracking.paceRatio?.let { "%.2f".format(it) } ?: "-"} · 계획 대비 ${tracking.scheduleDeltaSec?.let { "${it / 60}분" } ?: "-"}",
+                            "출발 감지 대기 ${tracking.awaitingFirstFix} · 속도비 ${tracking.paceRatio?.let { "%.2f".format(it) } ?: "-"} · 계획 대비 ${tracking.scheduleDeltaSec?.let { "${it / 60}분" } ?: "-"}\n" +
+                            "지하철 정차 ${tracking.trainStops}번${if (tracking.stopNote.isNotEmpty()) " · " + tracking.stopNote else ""}",
                         fontSize = 13.sp, fontFamily = FontFamily.Monospace,
                     )
                 }
@@ -333,8 +334,19 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 (st.avgLeaveDelay?.let { " · 출발 지연 평균 ${"%.1f".format(it)}분" } ?: ""),
                             fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         )
+                        if (st.byDow.isNotEmpty()) {
+                            Text("요일별 (3번부터 그 요일 전용 보정)", fontSize = 12.sp, color = AppColors.TextSecondary)
+                            st.byDow.forEach { d ->
+                                Text(
+                                    "  ${com.daitday.subwayalarm.data.Calibrator.dowName(d.dow)} ${d.n}번${if (d.n < 3) "(${d.n}/3)" else ""} · 정시 ${d.onTime}/${d.n} · 목표 대비 평균 ${"%+.1f".format(d.avgLate)}분" +
+                                        (d.avgActual?.let { " · 소요 ${"%.0f".format(it)}분" } ?: "") +
+                                        (if (d.extraMin != 0) " · 보정 ${if (d.extraMin > 0) "+" else ""}${d.extraMin}분" else ""),
+                                    fontSize = 12.sp, fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
                         if (st.segs.isNotEmpty()) {
-                            Text("구간별 (대기+탑승) 계획 → 실제 중앙값", fontSize = 12.sp, color = AppColors.TextSecondary)
+                            Text("구간별 (대기+탑승) 계획 → 실제 중앙값 (전체)", fontSize = 12.sp, color = AppColors.TextSecondary)
                             st.segs.forEach { g ->
                                 val diff = g.median - g.planned
                                 Text(
@@ -350,7 +362,7 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                             log.takeLast(6).reversed().forEach { c ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        "  ${fmt(c.at).drop(5)} ${c.label} ${c.fromShown}→${c.to}분",
+                                        "  ${fmt(c.at).drop(5)} [${com.daitday.subwayalarm.data.Calibrator.dowName(c.dow)}] ${c.label} ${c.fromShown}→${c.to}분",
                                         fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f),
                                     )
                                     TextButton(onClick = { vm.undoCalibration(favId, c); refresh++; note("보정 되돌림: ${c.label}") }) { Text("되돌리기", fontSize = 12.sp) }
@@ -367,6 +379,10 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                                     fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                                 )
                             }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DevButton("+ 월요일 첫 구간 6분 더 ×3", Modifier.weight(1f)) { vm.addFakeTripsOn(1, 6); refresh++; note("가짜 기록: 월요일 ×3") }
+                            DevButton("+ 수요일 제시간 ×3", Modifier.weight(1f)) { vm.addFakeTripsOn(3, 0); refresh++; note("가짜 기록: 수요일 ×3") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DevButton("지금 보정 분석", Modifier.weight(1f)) { vm.runCalibrationNow(favId); refresh++; note("보정 분석 실행") }

@@ -18,7 +18,7 @@ import java.time.LocalDate
 object Predictor {
     const val MIN_TRIPS = 3
     const val MAX_MIN = 20
-    private const val KEEP = 30
+    private const val KEEP = 60
     private const val RECENCY = 0.85
     private const val SHRINK = 2.0
 

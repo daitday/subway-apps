@@ -61,7 +61,7 @@ object AutoTrack {
         for (raw in prefs.autoTrack) {
             if (!raw.enabled) continue
             val a = AlarmItem.withLearning(context, raw)
-            val at = nextStart(a)?.let { st -> st.minusMinutes(DepartureAlarm.predictFor(context, prefs, a, st.toLocalDate()).toLong()) } ?: continue
+            val at = nextStart(a)?.let { st -> st.minusMinutes(DepartureAlarm.earlyFor(context, prefs, a, st.toLocalDate()).toLong()) } ?: continue
             val ms = maxOf(at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), System.currentTimeMillis() + 3_000)
             val pi = pending(context, raw.favoriteId ?: continue, PendingIntent.FLAG_UPDATE_CURRENT) ?: continue
             if (ReminderScheduler.canExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)

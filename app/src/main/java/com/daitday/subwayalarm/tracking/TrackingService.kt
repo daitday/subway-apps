@@ -111,6 +111,7 @@ class TrackingService : Service() {
                 // GPS가 30초 넘게 안 잡히는 지하철 탑승 중일 때만
                 if (SystemClock.elapsedRealtime() - t.lastFixAt < 30_000) return@launch
                 if (t.onTrainStop(SystemClock.elapsedRealtime())) onProgress()
+                else TrackingState.update { it.copy(stopNote = t.lastStopNote) }
             }
         }
 
@@ -181,10 +182,11 @@ class TrackingService : Service() {
         fused.removeLocationUpdates(callback)
         route = r
         built = b
+        tripFavId = intent.getLongExtra(EXTRA_FAV, -1L)
         // 시간 추정은 시간 계획의 구간별 시간(내 기록·대기·환승 걷기 반영)을 따름
-        val segments = b?.expectedSegmentSeconds(prefs.legMinutes())?.takeIf { it.size == r.stops.lastIndex }
+        val segments = b?.expectedSegmentSeconds(legs())?.takeIf { it.size == r.stops.lastIndex }
             ?: DoubleArray(r.stops.lastIndex) { r.segmentSeconds(it) }
-        val overrides = prefs.legMinutes()
+        val overrides = legs()
         val waits = b?.waitSecondsByIndex(overrides)?.takeIf { it.size == r.stops.size } ?: DoubleArray(r.stops.size)
         val startAt = SystemClock.elapsedRealtime()
         val arriveAt = startAt + (b?.homeWalkSeconds(overrides) ?: 0) * 1000L
@@ -200,7 +202,6 @@ class TrackingService : Service() {
         motion?.stop()
         motion = MotionSensors(this, motionListener).also { it.start() }
         // 아침 준비 학습: 집을 나선 시각 기록 (일어난 지 3시간 안일 때만 짝지어짐)
-        tripFavId = intent.getLongExtra(EXTRA_FAV, -1L)
         tripApplied = intent.getIntExtra(EXTRA_APPLIED, 0)
         autoStarted = intent.getBooleanExtra(EXTRA_AUTO, false)
         autoStartedAt = System.currentTimeMillis()
@@ -239,7 +240,7 @@ class TrackingService : Service() {
      * 사용자가 지하철 소요 시간을 직접 입력했다면 그 기록(분 ÷ 역 수)으로, 없으면 2분.
      */
     private fun learnedSecondsPerStation(b: BuiltPlan?): Int {
-        val minutes = prefs.legMinutes()
+        val minutes = legs()
         val ride = b?.items?.firstOrNull {
             it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE && !it.isBus && minutes[it.key] != null && it.end > it.start
         } ?: return 120
@@ -301,12 +302,12 @@ class TrackingService : Service() {
         // 남은 시간: 시간 계획 기준 × 오늘 실제 속도
         // 오늘 속도는 '지금 타고 있는 탈것'의 남은 구간에만 (버스가 막혀도 지하철은 계획대로)
         val pace = t.activePace
-        val remainSec = built?.remainingSeconds(idx, prefs.legMinutes(), pace ?: 1.0, t.paceRideIndex)
-            ?: (r.estimateSeconds(idx, prefs.legMinutes()) * (pace ?: 1.0)).toInt()
+        val remainSec = built?.remainingSeconds(idx, legs(), pace ?: 1.0, t.paceRideIndex)
+            ?: (r.estimateSeconds(idx, legs()) * (pace ?: 1.0)).toInt()
         TrackingState.update {
             it.copy(
                 currentIndex = idx, estimated = t.estimated, arrived = remaining == 0 && !t.estimated,
-                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = pace,
+                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = pace, trainStops = t.trainStops, stopNote = t.lastStopNote,
             )
         }
         updateSchedule()
@@ -523,6 +524,11 @@ class TrackingService : Service() {
     }
 
     private var tripFavId = -1L
+
+    /** 이 경로·오늘 요일에 쓸 구간 시간 (직접 입력 + 🤖 요일별 보정) */
+    private fun legs(): Map<String, Int> = com.daitday.subwayalarm.data.Calibrator.legsFor(
+        this, tripFavId, java.time.LocalDate.now().dayOfWeek.value, prefs.legMinutes(),
+    )
     private var tripApplied = 0
 
     /** 🤖 도착하면 '🎯 목표보다 몇 분 늦었/빨랐는지'를 그 경로의 예측 학습 데이터로 기록 */
@@ -536,7 +542,7 @@ class TrackingService : Service() {
         // 구간별 계획 vs 실제: 타는 곳 도착 → 내리는 곳 도착 (확인된 시각만)
         val b = built
         val t = tracker
-        val ov = prefs.legMinutes()
+        val ov = legs()
         val segs = mutableListOf<com.daitday.subwayalarm.data.Predictor.Seg>()
         var plannedTotal = -1
         if (b != null && t != null) {
@@ -567,16 +573,16 @@ class TrackingService : Service() {
         )
         // 🤖 3번 이상 모인 구간은 실제에 맞춰 구간 시간 보정
         val changes = com.daitday.subwayalarm.data.Calibrator.run(
-            this, tripFavId, ov,
+            this, tripFavId, prefs.legMinutes(),
             rideDefault = { key -> b?.items?.firstOrNull { it.key == key }?.let { Math.round(b.itemSeconds(it, emptyMap()) / 60.0).toInt() } },
-            save = { prefs.saveLegMinutes(it) },
         )
-        val n = com.daitday.subwayalarm.data.Predictor.trips(this, tripFavId).size
+        val dowN = com.daitday.subwayalarm.data.Calibrator.countFor(this, tripFavId, today.dayOfWeek.value)
         val name = prefs.favorites().firstOrNull { it.id == tripFavId }?.title ?: "이 경로"
+        val dn = com.daitday.subwayalarm.data.Calibrator.dowName(today.dayOfWeek.value)
         if (changes.isNotEmpty()) {
             Notifications.schedule(
-                this, "🤖 '$name' ${n}번 분석 → 구간 시간 보정",
-                changes.joinToString(" · ") { "${it.label} ${it.fromShown}→${it.to}분" } + " · 다음 알람부터 반영돼요",
+                this, "🤖 '$name' ${dn}요일 ${dowN}번째 분석 → 구간 시간 보정",
+                changes.joinToString(" · ") { "${com.daitday.subwayalarm.data.Calibrator.dowName(it.dow)} ${it.label} ${it.fromShown}→${it.to}분" } + " · 다음 알람부터 반영돼요",
             )
         }
         runCatching { DepartureAlarm.schedule(this) }   // 내일 알람부터 바로 반영
