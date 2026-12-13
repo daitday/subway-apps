@@ -117,6 +117,21 @@ class BuiltPlan(val route: Route?, val items: List<TimeItem>, val problems: List
      * 추적 중 현재 위치([index])부터 도착까지 남은 시간(초).
      * 첫 탑승 전 걷기(집 → 정류장)는 이미 끝난 것으로 봅니다.
      */
+    /**
+     * 남은 시간 = (지금 타고 있는 탈것의 남은 구간 × [pace]) + 나머지 계획 그대로.
+     * 오늘 버스가 막힌다고 그 뒤 지하철·걷기까지 느려지는 건 아니라서, 속도는 지금 탈것에만 반영.
+     */
+    fun remainingSeconds(index: Int, overrides: Map<String, Int>, pace: Double, paceFrom: Int): Int {
+        val r = route ?: return 0
+        val cur = items.firstOrNull { it.kind == TimeItem.Kind.RIDE && paceFrom >= it.start && paceFrom < it.end && index >= it.start && index < it.end }
+        if (cur == null || pace == 1.0) return remainingSeconds(index, overrides)
+        val all = (cur.start until cur.end).sumOf { i -> r.segmentSeconds(i) }
+        val rest = (index until cur.end).sumOf { i -> r.segmentSeconds(i) }
+        val custom = overrides[cur.key]
+        val curSec = if (custom != null && all > 0) custom * 60.0 * rest / all else rest
+        return (remainingSeconds(index, overrides) + curSec * (pace - 1.0)).toInt()
+    }
+
     fun remainingSeconds(index: Int, overrides: Map<String, Int>): Int {
         val r = route ?: return 0
         var total = 0.0

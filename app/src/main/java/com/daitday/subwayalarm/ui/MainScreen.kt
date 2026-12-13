@@ -383,7 +383,7 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot,
                 val pct = ((p - 1.0) * 100).toInt()
                 if (kotlin.math.abs(pct) >= 5) {
                     Text(
-                        if (pct > 0) "🐢 오늘은 계획보다 ${pct}% 느려요 (반영됨)" else "🐇 오늘은 계획보다 ${-pct}% 빨라요 (반영됨)",
+                        if (pct > 0) "🐢 지금 타는 차가 계획보다 ${pct}% 느려요 (이 구간만 반영)" else "🐇 지금 타는 차가 계획보다 ${-pct}% 빨라요 (이 구간만 반영)",
                         fontSize = 13.sp, color = AppColors.TextSecondary,
                     )
                 }

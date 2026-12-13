@@ -140,8 +140,27 @@ class StationTracker(
         if ((rideIndex until index).any { route.isWalk(it) }) return
         val planned = rideSec(rideIndex, index)
         if (planned <= 0) return
-        paceRatio = ((nowMs - rideAt) / 1000.0 / planned).coerceIn(0.6, 2.0)
+        val raw = ((nowMs - rideAt) / 1000.0 / planned).coerceIn(0.6, 2.0)
+        // 몇 정거장만 보고 단정하지 않게: 계획상 10분은 타 봐야 온전히 믿음 (그 전엔 1.0 쪽으로 당김)
+        val w = (planned / 600.0).coerceIn(0.0, 1.0)
+        paceRatio = (1.0 + (raw - 1.0) * w).coerceIn(0.7, 1.8)
+        paceRideIndex = rideIndex
     }
+
+    /** 속도를 잰 탑승이 시작된 지점 (그 탈것에만 속도 반영) */
+    var paceRideIndex = -1
+        private set
+
+    /** [i] 구간에 쓸 속도: 속도를 잰 같은 탈것 안에서만, 갈아탄 뒤엔 계획대로 */
+    fun paceAt(i: Int): Double {
+        val p = paceRatio ?: return 1.0
+        if (paceRideIndex < 0 || i < paceRideIndex) return 1.0
+        if ((paceRideIndex until i).any { route.isWalk(it) } || route.isWalk(i)) return 1.0
+        return p
+    }
+
+    /** 지금 위치에서 화면에 보여줄 속도 (지금 탈것에 적용 중일 때만) */
+    val activePace: Double? get() = paceRatio?.takeIf { paceAt(currentIndex) != 1.0 }
 
     // ---------------- 2. 역 진입 ----------------
 
@@ -212,9 +231,8 @@ class StationTracker(
         val elapsed = (nowMs - anchorAt) / 1000.0
         var idx = anchorIndex
         var acc = 0.0
-        val pace = paceRatio ?: 1.0
         while (idx < lastIndex) {
-            val s = seg(idx) * pace
+            val s = seg(idx) * paceAt(idx)
             if (acc + s > elapsed) break
             acc += s
             idx++

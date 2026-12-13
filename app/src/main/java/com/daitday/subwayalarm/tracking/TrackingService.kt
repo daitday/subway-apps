@@ -299,12 +299,14 @@ class TrackingService : Service() {
         motion?.setTrainStopDetection(!t.awaitingFirstFix && t.isSubwayRide(idx))
 
         // 남은 시간: 시간 계획 기준 × 오늘 실제 속도
-        val baseRemain = built?.remainingSeconds(idx, prefs.legMinutes()) ?: r.estimateSeconds(idx, prefs.legMinutes())
-        val remainSec = (baseRemain * (t.paceRatio ?: 1.0)).toInt()
+        // 오늘 속도는 '지금 타고 있는 탈것'의 남은 구간에만 (버스가 막혀도 지하철은 계획대로)
+        val pace = t.activePace
+        val remainSec = built?.remainingSeconds(idx, prefs.legMinutes(), pace ?: 1.0, t.paceRideIndex)
+            ?: (r.estimateSeconds(idx, prefs.legMinutes()) * (pace ?: 1.0)).toInt()
         TrackingState.update {
             it.copy(
                 currentIndex = idx, estimated = t.estimated, arrived = remaining == 0 && !t.estimated,
-                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = t.paceRatio,
+                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = pace,
             )
         }
         updateSchedule()
