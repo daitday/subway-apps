@@ -235,7 +235,7 @@ class StationTracker(
             val late = HOLD_MAX_SEC * minOf(j, HOLD_STACK) + LATE_GRACE_SEC
             if (acc - early > elapsed) break
             if (target >= minTarget && elapsed <= acc + late) {
-                val err = kotlin.math.abs(elapsed - (acc + EXP_HOLD_SEC * j))
+                val err = kotlin.math.abs(elapsed - (acc + EXP_HOLD_SEC * minOf(j, HOLD_STACK)))
                 if (err < bestErr) { best = target; bestErr = err }
             }
             k++
@@ -276,7 +276,7 @@ class StationTracker(
             acc += seg(idx) * paceAt(idx)
             if (isSubwayRide(idx)) {
                 j++
-                hold = if (trustStops) HOLD_MAX_SEC * minOf(j, HOLD_STACK) else EXP_HOLD_SEC * j
+                hold = if (trustStops) HOLD_MAX_SEC * minOf(j, HOLD_STACK) else EXP_HOLD_SEC * minOf(j, HOLD_STACK)
             }
             if (acc + hold > elapsed) break
             idx++

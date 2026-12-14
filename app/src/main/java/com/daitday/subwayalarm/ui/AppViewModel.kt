@@ -1221,6 +1221,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         else -> null
     }
 
+    // ---- ⏱ 소요시간 보정 (특정 역 → 내리는 곳 실제 분) ----
+    private fun segShare(b: com.daitday.subwayalarm.data.BuiltPlan, item: com.daitday.subwayalarm.data.TimeItem, from: Int): Double {
+        val r = b.route ?: return 1.0
+        val all = (item.start until item.end).sumOf { r.segmentSeconds(it) }
+        val rest = (from.coerceIn(item.start, item.end) until item.end).sumOf { r.segmentSeconds(it) }
+        return if (all > 0) rest / all else 1.0
+    }
+
+    /** 그 탈것 구간 전체 분 (오늘 요일 보정 포함) */
+    fun rideTotalMinutes(b: com.daitday.subwayalarm.data.BuiltPlan, item: com.daitday.subwayalarm.data.TimeItem): Int =
+        Math.round(b.itemSeconds(item, effectiveLegs()) / 60.0).toInt()
+
+    /** [from] 역에서 내리는 곳까지 지금 앱이 계산하는 분 */
+    fun rideRestMinutes(b: com.daitday.subwayalarm.data.BuiltPlan, item: com.daitday.subwayalarm.data.TimeItem, from: Int): Int {
+        aiTick; legMinutes
+        return Math.round(b.itemSeconds(item, effectiveLegs()) * segShare(b, item, from) / 60.0).toInt()
+    }
+
+    /** [from]→내리는 곳이 [minutes]분이면 구간 전체는 몇 분인지 */
+    fun calibratedRideMinutes(b: com.daitday.subwayalarm.data.BuiltPlan, item: com.daitday.subwayalarm.data.TimeItem, from: Int, minutes: Int): Int =
+        Math.round(minutes / segShare(b, item, from).coerceAtLeast(0.05)).toInt().coerceAtLeast(1)
+
+    fun calibrateRide(b: com.daitday.subwayalarm.data.BuiltPlan, item: com.daitday.subwayalarm.data.TimeItem, from: Int, minutes: Int) {
+        val before = rideTotalMinutes(b, item)
+        val whole = calibratedRideMinutes(b, item, from, minutes)
+        setLegMinutes(item.key, whole)
+        val name = b.route?.let { "${it.stops[from].station.name}→${it.stops[item.end].station.name}" } ?: item.label
+        message = "⏱ $name ${minutes}분 기준으로 ${item.label} 전체 ${before}→${whole}분 보정했어요"
+    }
+
     fun setLegMinutes(key: String, minutes: Int?) {
         // 직접 입력이 우선: 그 구간의 🤖 보정은 지움
         com.daitday.subwayalarm.data.Calibrator.forgetKey(getApplication(), favorites.map { it.id }, key)

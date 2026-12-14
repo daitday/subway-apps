@@ -31,6 +31,8 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -132,6 +134,7 @@ fun SavedScreen(
                             onReverse = { vm.requestReverse(fav, fromEditing = false) },
                             onEditRoute = { vm.editFavoriteRoute(fav); onBack() },
                             onDelete = { confirmDelete = fav },
+                            vm = vm,
                         )
                     }
                 }
@@ -224,6 +227,7 @@ private fun SavedRow(
     onReverse: () -> Unit,
     onEditRoute: () -> Unit,
     onDelete: () -> Unit,
+    vm: AppViewModel,
 ) {
     val plan = fav.effectivePlan()
     Column(
@@ -273,7 +277,12 @@ private fun SavedRow(
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = AppColors.Accent),
             ) { Icon(Icons.Default.PlayArrow, "바로 추적 시작", tint = Color.White) }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        var calib by remember { mutableStateOf(false) }
+        if (calib) CalibrateDialog(vm, fav.title, plan, tracking = !enabled, onStopTracking = { vm.stopTracking() }, onDismiss = { calib = false })
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = { calib = true }) {
+                Text("⏱ 시간 보정", fontSize = 13.sp, color = AppColors.Lavender)
+            }
             TextButton(onClick = onEditRoute, enabled = enabled) {
                 Text("✏️ 경로 편집", fontSize = 13.sp, color = AppColors.Accent)
             }

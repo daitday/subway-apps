@@ -229,6 +229,16 @@ fun MainScreen(
             if (journey != null) {
                 Spacer(Modifier.height(4.dp))
                 RouteDiagram(journey, currentIndex)
+                if (vm.draft == null) {
+                    var calib by remember { mutableStateOf(false) }
+                    TextButton(onClick = { calib = true }) {
+                        Text("⏱ 실제 소요시간으로 보정" + if (isActive) " (추적 중지 후)" else "", fontSize = 14.sp, color = AppColors.Lavender)
+                    }
+                    if (calib) CalibrateDialog(
+                        vm, vm.favoriteForCurrent()?.title ?: "내 경로", vm.plan, tracking = isActive,
+                        onStopTracking = { vm.stopTracking() }, onDismiss = { calib = false },
+                    )
+                }
             }
         }
 
