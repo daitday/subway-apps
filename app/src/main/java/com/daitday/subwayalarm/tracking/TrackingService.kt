@@ -316,7 +316,7 @@ class TrackingService : Service() {
         TrackingState.update {
             it.copy(
                 currentIndex = idx, estimated = t.estimated, arrived = remaining == 0 && !t.estimated,
-                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = pace, trainStops = t.trainStops, remainParts = partsText, stopNote = t.lastStopNote,
+                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = pace, trainStops = t.trainStops, remainParts = partsText, stopNote = listOf(t.lastStopNote, t.holdNote).filter { it.isNotEmpty() }.joinToString(" / "),
             )
         }
         updateSchedule()

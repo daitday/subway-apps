@@ -46,6 +46,18 @@ class StationTracker(
     var lastFixAt = 0L
         private set
 
+    /** 정확한 GPS(정류장과 안 맞아도)를 마지막으로 받은 시각과 위치 — 'GPS가 살아 있는지' 판단용 */
+    private var lastGoodFixAt = 0L
+    private var lastLat = 0.0
+    private var lastLon = 0.0
+
+    /** GPS가 잘 잡히고 있음 = 실제 위치를 알 수 있음 → 버스·걷기는 시간으로 앞서 나가지 않음 */
+    private fun gpsAlive(nowMs: Long) = lastGoodFixAt > 0 && nowMs - lastGoodFixAt < GPS_FRESH_MS
+
+    /** 관리자 화면용: 시간 추정을 멈춘 이유 */
+    var holdNote = ""
+        private set
+
     private var confirmedIndex = 0
     private var anchorIndex = 0
     private var anchorAt = startTimeMs
@@ -97,6 +109,7 @@ class StationTracker(
     /** @return 현재 위치가 바뀌었으면 true */
     fun onLocation(lat: Double, lon: Double, accuracy: Float, nowMs: Long): Boolean {
         lastAccuracy = accuracy
+        if (accuracy <= GOOD_FIX_ACCURACY_M) { lastGoodFixAt = nowMs; lastLat = lat; lastLon = lon }
         if (accuracy > MAX_USABLE_ACCURACY_M) return false
 
         val searchFrom = if (estimated) confirmedIndex else currentIndex
@@ -258,12 +271,22 @@ class StationTracker(
     fun onTick(nowMs: Long): Boolean {
         if (awaitingFirstFix) {
             if (nowMs < fallbackAtMs) return false
+            // GPS가 잘 잡히는데 승차 지점에 안 왔으면 아직 출발 안 한 것 (집에 있음) → '탔다고 가정' 안 함
+            if (gpsAlive(nowMs)) { holdNote = "출발 전: GPS로 아직 승차 지점에 안 온 것을 확인"; return false }
             // 아무 신호도 없이 시간이 지남 → 계획대로 승차 지점에 도착해 탔다고 가정
             awaitingFirstFix = false
             setAnchor(currentIndex, plannedArriveAtMs)
             estimated = true
         }
         if (!estimateWhenNoFix || currentIndex >= lastIndex) return false
+        // 버스·걷기 구간은 GPS가 살아 있으면 GPS가 정답: 시간만 흘렀다고 다음 정류장으로 넘기지 않음
+        // (버스를 아직 안 탔는데 시간표대로 진행되던 문제). 지하철은 지하라 GPS가 없어서 시간으로 추정.
+        if (!isSubwayRide(currentIndex) && gpsAlive(nowMs)) {
+            holdNote = if (isRideStart(currentIndex)) "${route.stops[currentIndex].station.name}에서 기다리는 중 (GPS로 아직 출발 안 함 확인)"
+            else "GPS로 위치 확인 중 (시간 추정 안 함)"
+            return false
+        }
+        holdNote = ""
         val elapsed = (nowMs - anchorAt) / 1000.0
         // 지하철 구간은 '역마다 보통 15초 지연'을 더해 넘김.
         // 정차 감지가 동작 중이면 정차 신호를 기다리고, '최대 지연(역당 1분, 최대 3분)'이 지나도 없을 때만 시간으로 넘김
@@ -272,7 +295,10 @@ class StationTracker(
         var acc = 0.0
         var hold = 0.0
         var j = 0
+        val alive = gpsAlive(nowMs)
         while (idx < lastIndex) {
+            // 지하철에서 내려 버스·걷기로 넘어가는 건 GPS가 살아 있으면 GPS로 확인
+            if (alive && idx > currentIndex && !isSubwayRide(idx)) break
             acc += seg(idx) * paceAt(idx)
             if (isSubwayRide(idx)) {
                 j++
@@ -293,6 +319,10 @@ class StationTracker(
 
     companion object {
         const val MAX_USABLE_ACCURACY_M = 2000f
+        /** 이 정도 정확도면 '지금 어디 있는지' 믿을 수 있음 */
+        const val GOOD_FIX_ACCURACY_M = 100f
+        /** 마지막 정확한 GPS가 이 안이면 GPS가 살아 있다고 봄 */
+        const val GPS_FRESH_MS = 90_000L
         const val MIN_MATCH_RADIUS_M = 350.0
         const val MAX_MATCH_RADIUS_M = 900.0
         const val BUS_MIN_RADIUS_M = 120.0
