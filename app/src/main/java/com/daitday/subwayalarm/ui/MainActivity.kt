@@ -357,7 +357,7 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
     var level by remember { mutableStateOf(vm.alertLevel) }
     var key by remember { mutableStateOf(vm.apiKey) }
     var keyGg by remember { mutableStateOf(vm.apiKeyGyeonggi) }
-    var showKeys by remember { mutableStateOf(vm.hasBusKey) }
+    var showKeys by remember { mutableStateOf(vm.hasBusKey && !vm.hasBuiltInBusKey) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -395,7 +395,14 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("버스 정보 인증키", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text(if (vm.hasBusKey) "입력됨 " else "", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    Text(
+                        when {
+                            vm.apiKey.isNotBlank() || vm.apiKeyGyeonggi.isNotBlank() -> "직접 입력함 "
+                            vm.hasBuiltInBusKey -> "기본 키 사용 중 "
+                            else -> ""
+                        },
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
+                    )
                     Text(if (showKeys) "▲" else "▼", color = AppColors.TextSecondary)
                 }
                 if (showKeys) {
@@ -410,7 +417,8 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                         singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     )
                     Text(
-                        "공공데이터포털 일반 인증키. 받는 방법은 메뉴 → 도움말을 보세요. 이 휴대폰에만 저장돼요.",
+                        if (vm.hasBuiltInBusKey) "앱에 기본 인증키가 들어 있어서 비워 두면 그대로 버스 검색이 돼요. 내 키를 넣으면 그 키를 먼저 써요(이 휴대폰에만 저장)."
+                        else "공공데이터포털 일반 인증키. 받는 방법은 메뉴 → 도움말을 보세요. 이 휴대폰에만 저장돼요.",
                         fontSize = 12.sp, color = AppColors.TextSecondary,
                     )
                 }

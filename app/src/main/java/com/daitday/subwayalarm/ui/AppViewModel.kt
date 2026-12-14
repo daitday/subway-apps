@@ -400,8 +400,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var apiKeyGyeonggi by mutableStateOf(prefs.apiKeyGyeonggi)
         private set
-    private val busKeys get() = BusApi.Keys(apiKey, apiKeyGyeonggi)
+    /** 직접 입력한 키가 우선, 없으면 앱에 들어 있는 기본 키 */
+    private val busKeys get() = BusApi.Keys(
+        apiKey.ifBlank { com.daitday.subwayalarm.BuildConfig.BUS_KEY_SEOUL },
+        apiKeyGyeonggi.ifBlank { com.daitday.subwayalarm.BuildConfig.BUS_KEY_GYEONGGI },
+    )
     val hasBusKey: Boolean get() = !busKeys.isEmpty
+    /** 앱에 기본 버스 인증키가 들어 있는지 */
+    val hasBuiltInBusKey: Boolean get() =
+        com.daitday.subwayalarm.BuildConfig.BUS_KEY_SEOUL.isNotBlank() || com.daitday.subwayalarm.BuildConfig.BUS_KEY_GYEONGGI.isNotBlank()
 
     fun saveApiKeys(seoul: String, gyeonggi: String) {
         apiKey = seoul.trim(); prefs.apiKey = apiKey

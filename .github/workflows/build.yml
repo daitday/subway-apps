@@ -34,9 +34,14 @@ jobs:
           fi
 
       - name: Build APK
+        env:
+          # 🚌 버스 인증키: 저장소 Settings → Secrets and variables → Actions 에 넣어 두면 앱에 기본 키로 들어갑니다
+          BUS_KEY_SEOUL: ${{ secrets.BUS_KEY_SEOUL }}
+          BUS_KEY_GYEONGGI: ${{ secrets.BUS_KEY_GYEONGGI }}
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleDebug
+          if [ -z "$BUS_KEY_SEOUL$BUS_KEY_GYEONGGI" ]; then echo "::warning::BUS_KEY_SEOUL 비밀값이 없어 버스 기본 인증키 없이 빌드합니다"; fi
           cp app/build/outputs/apk/debug/app-debug.apk "subway-alarm-v${{ steps.ver.outputs.version }}.apk"
 
       - uses: actions/upload-artifact@v4

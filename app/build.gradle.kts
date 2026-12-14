@@ -22,6 +22,18 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+
+        // 🚌 버스 인증키(공공데이터포털): 저장소에는 넣지 않고, 빌드할 때만 넣습니다.
+        //  - GitHub Actions: 저장소 Settings → Secrets → BUS_KEY_SEOUL / BUS_KEY_GYEONGGI (경기는 비우면 서울 키 사용)
+        //  - 내 컴퓨터 빌드: local.properties 에 busKeySeoul=..., busKeyGyeonggi=... (git 에 안 올라감)
+        val localProps = Properties().apply {
+            rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+        }
+        fun secret(env: String, local: String): String =
+            (System.getenv(env)?.takeIf { it.isNotBlank() } ?: localProps.getProperty(local) ?: "").trim()
+                .replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "BUS_KEY_SEOUL", "\"${secret("BUS_KEY_SEOUL", "busKeySeoul")}\"")
+        buildConfigField("String", "BUS_KEY_GYEONGGI", "\"${secret("BUS_KEY_GYEONGGI", "busKeyGyeonggi")}\"")
     }
 
     // 모든 빌드를 같은 키로 서명해야 휴대폰에서 '업데이트'로 설치됩니다.
@@ -54,6 +66,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
