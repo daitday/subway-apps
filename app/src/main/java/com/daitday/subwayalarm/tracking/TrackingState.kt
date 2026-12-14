@@ -28,6 +28,8 @@ data class TrackingSnapshot(
     val paceRatio: Double? = null,
     /** 지하철 정차 판단 (관리자 화면용) */
     val trainStops: Int = 0,
+    /** 남은 시간 구성 (예: '🚇 지하철 7분 · 🚶 목적지까지 걷기 10분') */
+    val remainParts: String = "",
     val stopNote: String = "",
     /** 계획 대비 차이(초): +면 늦음, -면 빠름. 아직 판단 전이면 null */
     val scheduleDeltaSec: Int? = null,

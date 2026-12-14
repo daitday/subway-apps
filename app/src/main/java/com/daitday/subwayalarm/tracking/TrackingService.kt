@@ -302,12 +302,21 @@ class TrackingService : Service() {
         // 남은 시간: 시간 계획 기준 × 오늘 실제 속도
         // 오늘 속도는 '지금 타고 있는 탈것'의 남은 구간에만 (버스가 막혀도 지하철은 계획대로)
         val pace = t.activePace
-        val remainSec = built?.remainingSeconds(idx, legs(), pace ?: 1.0, t.paceRideIndex)
+        val parts = built?.remainingParts(idx, legs(), pace ?: 1.0, t.paceRideIndex)
+        val remainSec = parts?.sumOf { it.second }
             ?: (r.estimateSeconds(idx, legs()) * (pace ?: 1.0)).toInt()
+        val partsText = parts.orEmpty().filter { it.second >= 30 }.joinToString(" · ") { (item, sec) ->
+            val icon = when (item.kind) {
+                com.daitday.subwayalarm.data.TimeItem.Kind.RIDE -> if (item.isBus) "🚌" else "🚇"
+                com.daitday.subwayalarm.data.TimeItem.Kind.WAIT -> "⏳"
+                else -> "🚶"
+            }
+            "$icon ${item.label} ${Math.round(sec / 60.0)}분"
+        }
         TrackingState.update {
             it.copy(
                 currentIndex = idx, estimated = t.estimated, arrived = remaining == 0 && !t.estimated,
-                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = pace, trainStops = t.trainStops, stopNote = t.lastStopNote,
+                awaitingFirstFix = t.awaitingFirstFix, remainingSec = remainSec, paceRatio = pace, trainStops = t.trainStops, remainParts = partsText, stopNote = t.lastStopNote,
             )
         }
         updateSchedule()

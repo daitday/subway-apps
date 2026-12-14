@@ -229,6 +229,14 @@ fun MainScreen(
             if (journey != null) {
                 Spacer(Modifier.height(4.dp))
                 RouteDiagram(journey, currentIndex)
+                // 마지막 역에서 내린 뒤 걷는 시간 (노선도엔 안 그려져서 따로 표시)
+                (vm.draft ?: vm.plan).endWalks().forEach { w ->
+                    Text(
+                        "🚶 ${journey.to.name}에서 내려서 ${w.label.ifBlank { "목적지까지 걷기" }} ${w.minutes}분 → 도착",
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary,
+                        modifier = Modifier.fillMaxWidth().background(AppColors.Background, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
                 if (vm.draft == null) {
                     var calib by remember { mutableStateOf(false) }
                     TextButton(onClick = { calib = true }) {
@@ -388,6 +396,7 @@ private fun TrackingStatus(current: String, remaining: Int, t: TrackingSnapshot,
                 "남은 시간 ${formatDuration(remainingSec)} · ${arrivalClock(remainingSec)} 도착 예정",
                 fontSize = 16.sp, color = AppColors.TextPrimary,
             )
+            if (t.remainParts.contains("·")) Text("남은 시간 = ${t.remainParts}", fontSize = 13.sp, color = AppColors.TextSecondary)
             ScheduleLine(t)
             t.paceRatio?.let { p ->
                 val pct = ((p - 1.0) * 100).toInt()

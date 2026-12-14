@@ -80,6 +80,14 @@ fun CalibrateDialog(vm: AppViewModel, title: String, plan: Plan, tracking: Boole
                     Text("실제 ${minutes}분", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(110.dp))
                     OutlinedButton(onClick = { minutes++ }) { Text("+1") }
                 }
+                // 내린 뒤 걷기·환승 등은 따로 더해짐을 알려 줌
+                val after = b.items.dropWhile { it !== cur }.drop(1).filter { it.kind != TimeItem.Kind.RIDE && it.kind != TimeItem.Kind.WAIT }
+                if (after.isNotEmpty() && b.items.none { it.kind == TimeItem.Kind.RIDE && it.start >= cur.end }) {
+                    Text(
+                        "※ 내린 뒤 " + after.joinToString(" + ") { "🚶 ${it.label} ${Math.round(b.itemSeconds(it, vm.legMinutes) / 60.0)}분" } + "은 따로 더해져요 (도착 예정·남은 시간에 포함)",
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
+                    )
+                }
                 if (minutes != current) {
                     val whole = vm.calibratedRideMinutes(b, cur, from, minutes)
                     Text("→ ${rideName(cur)} 전체 ${vm.rideTotalMinutes(b, cur)}분 → ${whole}분으로 맞춰요", fontSize = 13.sp, color = AppColors.Accent)

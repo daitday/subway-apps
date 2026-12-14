@@ -118,40 +118,37 @@ class BuiltPlan(val route: Route?, val items: List<TimeItem>, val problems: List
      * 첫 탑승 전 걷기(집 → 정류장)는 이미 끝난 것으로 봅니다.
      */
     /**
-     * 남은 시간 = (지금 타고 있는 탈것의 남은 구간 × [pace]) + 나머지 계획 그대로.
-     * 오늘 버스가 막힌다고 그 뒤 지하철·걷기까지 느려지는 건 아니라서, 속도는 지금 탈것에만 반영.
+     * 남은 시간의 구성: 지금 위치([index])부터 남은 줄마다 (줄, 초).
+     * 탈것은 남은 구간만, 걷기·대기·환승은 아직 안 지난 것만. 오늘 속도[pace]는 지금 타고 있는 탈것에만 반영
+     * (버스가 막힌다고 그 뒤 지하철·걷기까지 느려지는 건 아니라서).
      */
-    fun remainingSeconds(index: Int, overrides: Map<String, Int>, pace: Double, paceFrom: Int): Int {
-        val r = route ?: return 0
-        val cur = items.firstOrNull { it.kind == TimeItem.Kind.RIDE && paceFrom >= it.start && paceFrom < it.end && index >= it.start && index < it.end }
-        if (cur == null || pace == 1.0) return remainingSeconds(index, overrides)
-        val all = (cur.start until cur.end).sumOf { i -> r.segmentSeconds(i) }
-        val rest = (index until cur.end).sumOf { i -> r.segmentSeconds(i) }
-        val custom = overrides[cur.key]
-        val curSec = if (custom != null && all > 0) custom * 60.0 * rest / all else rest
-        return (remainingSeconds(index, overrides) + curSec * (pace - 1.0)).toInt()
-    }
-
-    fun remainingSeconds(index: Int, overrides: Map<String, Int>): Int {
-        val r = route ?: return 0
-        var total = 0.0
+    fun remainingParts(index: Int, overrides: Map<String, Int>, pace: Double = 1.0, paceFrom: Int = -1): List<Pair<TimeItem, Int>> {
+        val r = route ?: return emptyList()
+        val out = ArrayList<Pair<TimeItem, Int>>()
         for (it in items) {
             when (it.kind) {
                 TimeItem.Kind.WALK, TimeItem.Kind.TRANSFER, TimeItem.Kind.WAIT ->
-                    if (it.start >= 0 && index <= it.start) total += itemSeconds(it, overrides)
+                    if (it.start >= 0 && index <= it.start) out += it to itemSeconds(it, overrides)
                 TimeItem.Kind.RIDE -> {
                     val from = index.coerceAtLeast(it.start)
                     if (from < it.end) {
                         val all = (it.start until it.end).sumOf { i -> r.segmentSeconds(i) }
                         val rest = (from until it.end).sumOf { i -> r.segmentSeconds(i) }
                         val custom = overrides[it.key]
-                        total += if (custom != null && all > 0) custom * 60.0 * rest / all else rest
+                        var sec = if (custom != null && all > 0) custom * 60.0 * rest / all else rest
+                        if (pace != 1.0 && paceFrom >= it.start && paceFrom < it.end && index >= it.start) sec *= pace
+                        out += it to sec.toInt()
                     }
                 }
             }
         }
-        return total.toInt()
+        return out
     }
+
+    fun remainingSeconds(index: Int, overrides: Map<String, Int>, pace: Double, paceFrom: Int): Int =
+        remainingParts(index, overrides, pace, paceFrom).sumOf { it.second }
+
+    fun remainingSeconds(index: Int, overrides: Map<String, Int>): Int = remainingParts(index, overrides).sumOf { it.second }
 }
 
 data class Plan(val legs: List<PlanLeg>) {
@@ -168,6 +165,13 @@ data class Plan(val legs: List<PlanLeg>) {
             is PlanLeg.Bus -> "${it.leg.routeName}번 ${it.leg.alight.name}"
             else -> ""
         }
+    } + ((legs.lastOrNull() as? PlanLeg.Walk)?.takeIf { legs.size > 1 }?.let { " → 🚶${it.minutes}분" } ?: "")
+
+    /** 마지막 탈것에서 내린 뒤 걷는 구간 (목적지까지) */
+    fun endWalks(): List<PlanLeg.Walk> {
+        val lastRide = legs.indexOfLast { it !is PlanLeg.Walk }
+        if (lastRide < 0) return emptyList()
+        return legs.drop(lastRide + 1).filterIsInstance<PlanLeg.Walk>()
     }
 
     /**
