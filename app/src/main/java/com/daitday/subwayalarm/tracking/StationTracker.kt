@@ -80,7 +80,21 @@ class StationTracker(
     /** i → i+1 이 지하철 탑승 구간인지 */
     fun isSubwayRide(i: Int) = i in 0 until lastIndex && !route.isWalk(i) && !route.stops[i + 1].station.isBus
 
-    private fun setAnchor(index: Int, at: Long) { anchorIndex = index; anchorAt = at }
+    private fun setAnchor(index: Int, at: Long) { anchorIndex = index; anchorAt = at; currentAt = at }
+
+    /** 지금 지점([currentIndex])에 닿은 시각(확인 또는 추정). 남은 시간에서 '이미 지나온 만큼'을 빼는 데 씀 */
+    private var currentAt = startTimeMs
+
+    /**
+     * 지금 구간에서 이미 지나온 초. 남은 시간 = (지금 지점부터 계획) − 이것.
+     * 이걸 안 빼면 다음 역이 확인될 때까지 도착 예정이 시간 흐르는 만큼 계속 늦어져요(재시작하면 돌아오던 문제).
+     * 계획 구간 시간의 90%까지만 빼서, 그보다 오래 걸리면(정체·대기) 그만큼은 실제로 늦어지는 것으로 봐요.
+     */
+    fun spentInCurrentSec(nowMs: Long): Double {
+        if (awaitingFirstFix || currentIndex >= lastIndex) return 0.0
+        val planned = seg(currentIndex) * paceAt(currentIndex)
+        return ((nowMs - currentAt) / 1000.0).coerceIn(0.0, planned * SPENT_CAP)
+    }
 
     /** 역·정류장에 실제로 도착한 것이 확인된 첫 시각(elapsedRealtime). 추정은 넣지 않음 → 구간별 실제 소요 분석용 */
     val firstSeen = mutableMapOf<Int, Long>()
@@ -295,6 +309,7 @@ class StationTracker(
         var acc = 0.0
         var hold = 0.0
         var j = 0
+        var reached = 0.0   // idx에 닿은 것으로 보는 시각(기준점 + 초)
         val alive = gpsAlive(nowMs)
         while (idx < lastIndex) {
             // 지하철에서 내려 버스·걷기로 넘어가는 건 GPS가 살아 있으면 GPS로 확인
@@ -305,11 +320,21 @@ class StationTracker(
                 hold = if (trustStops) HOLD_MAX_SEC * minOf(j, HOLD_STACK) else EXP_HOLD_SEC * minOf(j, HOLD_STACK)
             }
             if (acc + hold > elapsed) break
+            reached = acc + hold
             idx++
         }
         if (idx > currentIndex) {
             currentIndex = idx
             estimated = true
+            // 정차 신호를 믿고 기다렸는데 최대 지연이 지나도 안 옴 = 이 폰에선 정차를 놓침
+            // → 정차 신호 기다리기를 그만두고 보통 지연(역당 15초)으로 돌아감. 안 그러면 계속 3분씩 뒤처짐
+            if (trustStops) {
+                trainStops = 0
+                lastStopNote = "정차 신호를 놓쳐 시간 추정으로 전환"
+                setAnchor(idx, nowMs - (EXP_HOLD_SEC * 1000).toLong())
+            } else {
+                currentAt = anchorAt + (reached * 1000).toLong()
+            }
             return true
         }
         return false
@@ -323,6 +348,8 @@ class StationTracker(
         const val GOOD_FIX_ACCURACY_M = 100f
         /** 마지막 정확한 GPS가 이 안이면 GPS가 살아 있다고 봄 */
         const val GPS_FRESH_MS = 90_000L
+        /** 남은 시간에서 지나온 시간을 뺄 때 구간 계획의 몇 %까지 */
+        const val SPENT_CAP = 0.9
         const val MIN_MATCH_RADIUS_M = 350.0
         const val MAX_MATCH_RADIUS_M = 900.0
         const val BUS_MIN_RADIUS_M = 120.0

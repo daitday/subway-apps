@@ -303,8 +303,10 @@ class TrackingService : Service() {
         // 오늘 속도는 '지금 타고 있는 탈것'의 남은 구간에만 (버스가 막혀도 지하철은 계획대로)
         val pace = t.activePace
         val parts = built?.remainingParts(idx, legs(), pace ?: 1.0, t.paceRideIndex)
-        val remainSec = parts?.sumOf { it.second }
+        // 지금 지점부터 계획 (이번 구간에서 이미 지나온 시간은 updateSchedule 에서 매번 뺌)
+        remainBase = parts?.sumOf { it.second }
             ?: (r.estimateSeconds(idx, legs()) * (pace ?: 1.0)).toInt()
+        val remainSec = liveRemain(t)
         val partsText = parts.orEmpty().filter { it.second >= 30 }.joinToString(" · ") { (item, sec) ->
             val icon = when (item.kind) {
                 com.daitday.subwayalarm.data.TimeItem.Kind.RIDE -> if (item.isBus) "🚌" else "🚇"
@@ -454,12 +456,20 @@ class TrackingService : Service() {
      * 출발 감지 전(처음 시작일 때만)에는 '계획상 탈 시각'이 얼마나 지났는지로 계산.
      * 2분 이상 차이 나면 알리고, 그 뒤로는 3분 이상 더 바뀌거나 늦음↔빠름이 바뀔 때만 다시 알림.
      */
+    /** 마지막으로 계산한 '지금 지점부터 남은 계획 시간'(초) */
+    private var remainBase = 0
+
+    /** 남은 시간 = 지금 지점부터 계획 − 이번 구간에서 이미 지나온 시간 (매 틱 다시 계산해서 다음 역 확인 전에도 자연스럽게 줄어듦) */
+    private fun liveRemain(t: StationTracker): Int =
+        (remainBase - t.spentInCurrentSec(SystemClock.elapsedRealtime())).toInt().coerceAtLeast(0)
+
     private fun updateSchedule() {
         val r = route ?: return
         val t = tracker ?: return
         if (plannedArrivalWall == 0L) return
         val now = System.currentTimeMillis()
-        val remainSec = TrackingState.state.value.remainingSec
+        val remainSec = liveRemain(t)
+        if (remainSec != TrackingState.state.value.remainingSec) TrackingState.update { it.copy(remainingSec = remainSec) }
         val deltaMs: Long? = if (t.awaitingFirstFix) {
             // 다시 시작한 경우엔 이미 타고 있을 수 있어 위치 확인 전까지 판단하지 않음
             if (resumed) null else (now - plannedBoardWall).takeIf { it > 0 }
