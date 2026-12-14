@@ -45,7 +45,9 @@ data class Route(val stops: List<RouteStop>) {
     fun segmentLine(i: Int): Line = stops[i + 1].transferFrom ?: stops[i + 1].line
 
     /** i → i+1 구간이 지하철역 ↔ 버스 정류장 사이의 도보 이동인지 */
-    fun isWalk(i: Int): Boolean = stops[i + 1].walkBefore || stops[i].station.isBus != stops[i + 1].station.isBus
+    /** i → i+1 이 걷기 구간인지 (범위 밖이면 false: 마지막 역 다음 구간은 없음) */
+    fun isWalk(i: Int): Boolean = i in 0 until stops.lastIndex &&
+        (stops[i + 1].walkBefore || stops[i].station.isBus != stops[i + 1].station.isBus)
 
     val subwayHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && !stops[it + 1].station.isBus }
     val busHops: Int get() = (0 until stops.lastIndex).count { !isWalk(it) && stops[it + 1].station.isBus }

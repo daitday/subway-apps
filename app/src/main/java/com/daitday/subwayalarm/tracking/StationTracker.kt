@@ -154,7 +154,7 @@ class StationTracker(
     /** [i] 구간에 쓸 속도: 속도를 잰 같은 탈것 안에서만, 갈아탄 뒤엔 계획대로 */
     fun paceAt(i: Int): Double {
         val p = paceRatio ?: return 1.0
-        if (paceRideIndex < 0 || i < paceRideIndex) return 1.0
+        if (paceRideIndex < 0 || i < paceRideIndex || i >= lastIndex) return 1.0
         if ((paceRideIndex until i).any { route.isWalk(it) } || route.isWalk(i)) return 1.0
         return p
     }
