@@ -67,6 +67,7 @@ object AutoTrack {
             if (ReminderScheduler.canExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
             else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
             ids += raw.favoriteId
+            com.daitday.subwayalarm.data.AppLog.i(context, "자동추적", "예약: 경로 id=${raw.favoriteId} 시작 $at")
         }
         prefs.autoTrackCodes = ids
     }
@@ -76,6 +77,7 @@ object AutoTrack {
         val prefs = Prefs(context)
         val item = prefs.autoTrack.firstOrNull { it.favoriteId == favId && it.enabled }
         val fav = prefs.favorites().firstOrNull { it.id == favId }
+        com.daitday.subwayalarm.data.AppLog.i(context, "자동추적", "시각 도래: '${fav?.title}' 켜짐=${item != null} 추적중=${TrackingState.state.value.active}")
         if (item != null && fav != null && fav.targetMinute != null) {
             val cur = TrackingState.state.value
             if (cur.active) {

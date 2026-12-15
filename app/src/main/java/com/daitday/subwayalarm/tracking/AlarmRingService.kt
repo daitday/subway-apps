@@ -31,6 +31,10 @@ class AlarmRingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == ACTION_STOP) { stopSelfNow(); return START_NOT_STICKY }
+        com.daitday.subwayalarm.data.AppLog.i(
+            this, "알람", "울림 시작: id=${intent.getLongExtra(EXTRA_ALARM_ID, -1)} 단계=${DepartureAlarm.stageName(intent.getIntExtra(EXTRA_STAGE, -1))} " +
+                "다시알림=${intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0)} '${intent.getStringExtra(EXTRA_TITLE)}'",
+        )
         createChannel(this)
         val alarmId = intent.getLongExtra(EXTRA_ALARM_ID, -1)
         val stage = intent.getIntExtra(EXTRA_STAGE, DepartureAlarm.STAGE_WAKE)
@@ -59,7 +63,9 @@ class AlarmRingService : Service() {
             .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setOngoing(true)
+            // 밀어서 지우면 알람이 꺼짐 (모든 알람 공통)
+            .setOngoing(false)
+            .setDeleteIntent(stop)
             .setFullScreenIntent(full, true)
             .setContentIntent(full)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -71,8 +77,8 @@ class AlarmRingService : Service() {
                     .putExtra(DepartureAlarm.EXTRA_SNOOZE, snoozeCount),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            // 밀어서 닫기도 '다시 알림' (알람답게: 소리 멈춤 → 상황 설명 → 다시 울림)
-            b.addAction(0, "☀️ 일어났어요", stop).addAction(0, "😴 다시 알림", snooze).setDeleteIntent(snooze)
+            // 밀어서 지우기 = 끄기 (다시 알림은 버튼으로만)
+            b.addAction(0, "☀️ 일어났어요 (끄기)", stop).addAction(0, "😴 다시 알림", snooze)
         } else {
             b.addAction(0, "알람 끄기", stop)
         }
@@ -93,13 +99,17 @@ class AlarmRingService : Service() {
             handler.removeCallbacksAndMessages(null)
             val ringMs = (Prefs(this).alarms.firstOrNull { it.id == alarmId }?.ringMin ?: 3) * 60_000L
             handler.postDelayed({
-                if (TrackingState.state.value.alarmRinging) DepartureAlarm.snooze(this, alarmId, leaveAt, snoozeCount, auto = true)
+                if (TrackingState.state.value.alarmRinging) {
+                    com.daitday.subwayalarm.data.AppLog.i(this, "알람", "응답 없음 ${ringMs / 60_000}분 → 자동 다시 알림")
+                    DepartureAlarm.snooze(this, alarmId, leaveAt, snoozeCount, auto = true)
+                }
             }, ringMs)
         } else AlarmPlayer.arrival(this, sound = true, maxMs = 60_000L)
         return START_NOT_STICKY
     }
 
     private fun stopSelfNow() {
+        com.daitday.subwayalarm.data.AppLog.i(this, "알람", "울림 서비스 종료")
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }

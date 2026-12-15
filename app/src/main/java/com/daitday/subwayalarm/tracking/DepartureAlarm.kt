@@ -49,6 +49,18 @@ object DepartureAlarm {
     const val TEST_ALARM_ID = -42L
     private const val REQ_BASE = 100_000
 
+    fun stageName(stage: Int) = when {
+        stage == STAGE_WAKE -> "기상"
+        stage == STAGE_LEAVE -> "나서기"
+        stage == STAGE_SOON -> "5분전"
+        stage == STAGE_PREP -> "준비"
+        stage == STAGE_RESCHEDULE -> "다음회차예약"
+        stage == STAGE_WEATHER -> "날씨확인"
+        stage == STAGE_WEATHER_EVE -> "전날날씨"
+        stage >= STAGE_STEP_BASE -> "준비${stage - STAGE_STEP_BASE + 1}"
+        else -> "?$stage"
+    }
+
     /** 알람·단계별 고유 요청 코드 (알림 id로도 사용) */
     private fun code(alarmId: Long, stage: Int) = REQ_BASE + Math.floorMod(alarmId, 20_000L).toInt() * 40 + stage
 
@@ -170,6 +182,11 @@ object DepartureAlarm {
                     add(STAGE_LEAVE to leave)
                 } else add(STAGE_RESCHEDULE to leave)
             }
+            com.daitday.subwayalarm.data.AppLog.i(
+                context, "알람", "예약 '${a.name.ifBlank { "알람" }}'(id=${a.id}): 나서기 ${leave.toLocalDate()} ${leave.toLocalTime().withNano(0)}" +
+                    " (기본 ${baseLeave.toLocalTime().withNano(0)}) · " +
+                    stages.filter { it.second.isAfter(now) }.joinToString(", ") { "${stageName(it.first)} ${it.second.toLocalTime().withNano(0)}" },
+            )
             for ((stage, time) in stages) {
                 if (!time.isAfter(now)) continue
                 val c = code(a.id, stage)
@@ -192,6 +209,7 @@ object DepartureAlarm {
      * [count] = 지금까지 다시 알린 횟수, [auto] = 아무도 안 꺼서 시간이 다 된 경우
      */
     fun snooze(context: Context, alarmId: Long, leaveAt: Long, count: Int = 0, auto: Boolean = false) {
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "다시 알림 요청: id=$alarmId ${count}번째 자동=$auto")
         val prefs = Prefs(context)
         val a = prefs.alarms.firstOrNull { it.id == alarmId }
         val minutes = a?.snoozeMin ?: SNOOZE_MIN
@@ -246,7 +264,9 @@ object DepartureAlarm {
         secretaryNotice(context, alarmId, nid, title, text, repeat)
         if (prefs.voiceGuide) Voice.speak(context, speech, alarm = true)
         // 더 미룰 수 없으면 마지막으로 한 번 더 울림
-        if (!repeat && a != null && alarmId != TEST_ALARM_ID && count < max + 1 && leaveAt > System.currentTimeMillis() + 60_000L) {
+        if (repeat) com.daitday.subwayalarm.data.AppLog.i(context, "알람", "다시 울림 예약 $nextClock")
+        // 응답이 없어서 멈춘 경우에만 마지막으로 한 번 더 (사용자가 직접 누른 건 존중)
+        if (auto && !repeat && a != null && alarmId != TEST_ALARM_ID && count < max + 1 && leaveAt > System.currentTimeMillis() + 60_000L) {
             set(
                 context, nid, System.currentTimeMillis() + 20_000L,
                 intentFor(context).putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, STAGE_WAKE).putExtra(EXTRA_LEAVE_AT, leaveAt)
@@ -272,7 +292,9 @@ object DepartureAlarm {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOnlyAlertOnce(true)
-            .addAction(0, "☀️ 일어났어요", woke)
+            .addAction(0, "☀️ 일어났어요 (그만 울리기)", woke)
+            // 밀어서 지우면 다시 울리지 않음 (모든 알람 공통: 지우면 끝)
+            .setDeleteIntent(woke)
         if (pending) b.setOngoing(false)
         if (Notifications.canPost(context)) {
             try { NotificationManagerCompat.from(context).notify(nid, b.build()) } catch (_: SecurityException) {}
@@ -281,6 +303,7 @@ object DepartureAlarm {
 
     /** [☀️ 일어났어요] (다시 알림 대기 중): 예약된 다시 알림 취소 + 일어난 시각 기록 */
     fun woke(context: Context, alarmId: Long) {
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "일어났어요/지움: id=$alarmId → 예약된 다시 알림 취소")
         val nid = code(alarmId, STAGE_WAKE)
         PendingIntent.getBroadcast(context, nid, intentFor(context), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             ?.let { context.getSystemService(AlarmManager::class.java).cancel(it); it.cancel() }
@@ -458,6 +481,10 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
             }.start()
             return
         }
+        com.daitday.subwayalarm.data.AppLog.i(
+            context, "알람", "시각 도래: id=$id 단계=${DepartureAlarm.stageName(stage)} 다시알림=${intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0)}" +
+                " · 등록된 알람=${Prefs(context).alarms.any { it.id == id }}",
+        )
         DepartureAlarm.onFire(context, id, stage, intent.getLongExtra("leaveAt", 0), intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0))
     }
 }

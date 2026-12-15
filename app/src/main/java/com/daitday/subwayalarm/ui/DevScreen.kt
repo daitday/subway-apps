@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -307,6 +310,45 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                             BoardLog.record(context, firstBus.key, System.currentTimeMillis(), inferred = false)
                             vm.onBoardLogChanged(); refresh++; note("테스트 탑승 기록 추가")
                         }
+                    }
+                }
+            }
+
+            // ---------- 📜 진단 로그 ----------
+            item {
+                DevCard("📜 진단 로그 (원인 분석용)") {
+                    refresh
+                    var lines by remember { mutableStateOf(com.daitday.subwayalarm.data.AppLog.tail(context, 80)) }
+                    val files = com.daitday.subwayalarm.data.AppLog.files(context)
+                    Text(
+                        "알람 예약·울림·끄기, 추적 진행·GPS·도착 판단, 자동 추적, 보정, 앱 종료(오류)를 날짜별로 쌓아요 (14일 보관). " +
+                            "파일 ${files.size}개 · ${files.sumOf { it.length() } / 1024}KB",
+                        fontSize = 12.sp, color = AppColors.TextSecondary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DevButton("새로고침", Modifier.weight(1f)) { lines = com.daitday.subwayalarm.data.AppLog.tail(context, 80) }
+                        DevButton("다운로드 폴더로", Modifier.weight(1f)) {
+                            val n = com.daitday.subwayalarm.data.AppLog.exportToDownloads(context)
+                            note(if (n >= 0) "다운로드/지각노노 로그 폴더에 ${n}개 저장" else "저장 실패 (공유를 써 주세요)")
+                        }
+                        DevButton("공유", Modifier.weight(1f)) {
+                            val f = com.daitday.subwayalarm.data.AppLog.bundle(context)
+                            val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", f)
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                                .setType("text/plain")
+                                .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                                .putExtra(android.content.Intent.EXTRA_SUBJECT, "지각노노 진단 로그")
+                                .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            context.startActivity(android.content.Intent.createChooser(send, "로그 보내기").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            lines.takeLast(80).reversed().joinToString("\n").ifEmpty { "아직 기록이 없어요" },
+                            fontSize = 10.sp, fontFamily = FontFamily.Monospace, lineHeight = 13.sp,
+                        )
                     }
                 }
             }

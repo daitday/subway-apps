@@ -65,6 +65,10 @@ class TrackingService : Service() {
     private var lastNotifiedMin: Int? = null
     private var tracker: StationTracker? = null
     private val firedAlerts = HashSet<String>()
+    /** 시간 추정으로 '곧 도착'을 알린 시각 (내릴 곳별) — 한참 뒤에 GPS로 확인되면 조용히 처리 */
+    private val estAlertAt = HashMap<String, Long>()
+    private fun log(msg: String) = com.daitday.subwayalarm.data.AppLog.i(this, "추적", msg)
+    private var lastLoggedState = ""
 
     private var motion: MotionSensors? = null
     private var lastLat = 0.0
@@ -77,7 +81,9 @@ class TrackingService : Service() {
             val loc = result.lastLocation ?: return
             val now = SystemClock.elapsedRealtime()
             if (loc.accuracy < 300) { lastLat = loc.latitude; lastLon = loc.longitude; lastLocAt = now }
+            val before = t.currentIndex
             var changed = t.onLocation(loc.latitude, loc.longitude, loc.accuracy, now)
+            if (changed) log("GPS 확인: ${route?.stops?.getOrNull(t.currentIndex)?.station?.name}(#${t.currentIndex}, 전 #$before) 정확도 ${loc.accuracy.toInt()}m")
             // 버스: 경로를 따라 시속 15km 이상으로 움직이면 탑승으로 봄 (버튼 없이)
             if (loc.hasSpeed() && loc.speed >= BUS_BOARD_SPEED_MS && loc.accuracy < 100 && nearUpcomingBusStop(loc.latitude, loc.longitude)) {
                 changed = t.onBoarded(now) || changed
@@ -110,7 +116,9 @@ class TrackingService : Service() {
                 val t = tracker ?: return@launch
                 // GPS가 30초 넘게 안 잡히는 지하철 탑승 중일 때만
                 if (SystemClock.elapsedRealtime() - t.lastFixAt < 30_000) return@launch
-                if (t.onTrainStop(SystemClock.elapsedRealtime())) onProgress()
+                val ok = t.onTrainStop(SystemClock.elapsedRealtime())
+                log("지하철 정차 감지: ${t.lastStopNote}")
+                if (ok) onProgress()
                 else TrackingState.update { it.copy(stopNote = t.lastStopNote) }
             }
         }
@@ -209,6 +217,11 @@ class TrackingService : Service() {
         Voice.warmUp(this)
         setupSchedule(b, overrides, waits)
         firedAlerts.clear()
+        estAlertAt.clear()
+        log(
+            "추적 시작: '${intent.getStringExtra(EXTRA_NAME).orEmpty()}' favId=${intent.getLongExtra(EXTRA_FAV, -1)} 자동=${intent.getBooleanExtra(EXTRA_AUTO, false)} " +
+                "경로 ${r.from.name}→${r.to.name} ${r.stops.size}곳",
+        )
         AlarmPlayer.stop(this)
         TrackingState.update {
             TrackingSnapshot(
@@ -226,6 +239,18 @@ class TrackingService : Service() {
                 delay(TICK_MS)
                 val t = tracker ?: break
                 if (t.onTick(SystemClock.elapsedRealtime())) onProgress() else updateSchedule()
+                // 시간 추정으로 마지막 역에 닿았는데 GPS 확인이 끝내 안 옴(지하·실내) → 내려서 걷는 시간 + 10분 뒤 조용히 도착 처리.
+                // 예전엔 추적이 안 끝나서 '늦어지고 있어요' 알림·진동이 계속되고, 한참 뒤 GPS가 잡히면 도착 알람이 울렸음
+                val rr = route
+                val estAt = rr?.let { estAlertAt["leg${it.stops.lastIndex}"] }
+                if (rr != null && estAt != null && t.currentIndex >= rr.stops.lastIndex && t.estimated) {
+                    val walkMs = (built?.remainingSeconds(rr.stops.lastIndex, legs()) ?: 0) * 1000L
+                    if (SystemClock.elapsedRealtime() - estAt > walkMs + END_GRACE_MS) {
+                        log("마지막 역 추정 도착 후 ${(walkMs + END_GRACE_MS) / 60_000}분 동안 GPS 확인 없음 → 조용히 도착 처리")
+                        Notifications.alert(this@TrackingService, "${rr.to.name} 도착한 것으로 처리했어요", "GPS 확인은 없었지만 시간상 도착했어요. 기록에 남겼어요.", arrival = false)
+                        finishAfterArrival(); break
+                    }
+                }
                 if (autoStarted && autoShouldStop(t)) {
                     Notifications.schedule(this@TrackingService, "🛰 자동 추적을 껐어요", "오늘은 이 경로로 이동하지 않는 것 같아요. 필요하면 앱에서 다시 시작하세요.")
                     stopTracking(); break
@@ -322,6 +347,12 @@ class TrackingService : Service() {
             )
         }
         updateSchedule()
+        TrackingState.state.value.let { s ->
+            val st = "#$idx ${current}${if (t.estimated) "(추정)" else ""} 출발대기=${t.awaitingFirstFix} 남은 ${remainSec / 60}분 " +
+                "도착예정 ${s.etaWallMs?.let { hhmm(it) } ?: "-"} 계획대비 ${s.scheduleDeltaSec?.let { it / 60 } ?: "-"}분" +
+                (pace?.let { " 속도x${"%.2f".format(it)}" } ?: "") + (t.holdNote.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: "")
+            if (st != lastLoggedState) { lastLoggedState = st; log("진행: $st") }
+        }
 
         // 추적 알림 갱신
         val text = if (t.awaitingFirstFix) "출발 감지 중 · ${r.stops[0].station.name}에서 타면 자동으로 추적해요"
@@ -348,14 +379,21 @@ class TrackingService : Service() {
             rem == 0 && t.estimated -> {
                 if (firedAlerts.add("$k-est")) {
                     firedAlerts += listOf("$k-1", "$k-2")
+                    estAlertAt[k] = SystemClock.elapsedRealtime()
+                    log("시간 추정으로 '${target.name}' 곧 도착 알림")
                     TripAlerts.estimatedArrival(this, target.name, sound, unit)
                 }
                 return
             }
             rem == 0 && firedAlerts.add("$k-0") -> {
                 firedAlerts += listOf("$k-1", "$k-2")
+                // 시간 추정으로 이미 '곧 도착'을 알렸고 한참(3분+) 지나서야 GPS로 확인 = 이미 내려서 걸어가는 중
+                // → 큰 도착 알람 대신 조용히 기록만 (목적지에 다 와서 갑자기 알람이 울리던 문제)
+                val lateConfirm = estAlertAt[k]?.let { SystemClock.elapsedRealtime() - it > LATE_CONFIRM_MS } == true
+                log("GPS로 '${target.name}' 도착 확인 (최종=$isFinal, 추정 알림 뒤 늦은 확인=$lateConfirm)")
                 if (isFinal) {
-                    TripAlerts.arrived(this, target.name, sound, unit)
+                    if (lateConfirm) Notifications.alert(this, "${target.name} 도착 확인", "GPS로 도착을 확인했어요. 기록에 남겼어요.", arrival = false)
+                    else TripAlerts.arrived(this, target.name, sound, unit)
                     finishAfterArrival()
                 } else {
                     val next = r.stops[legEnd + 1]
@@ -479,7 +517,8 @@ class TrackingService : Service() {
         val eta = if (deltaMs != null) plannedArrivalWall + deltaMs else plannedArrivalWall
         val slack = appointmentWall?.let { ((it - eta) / 1000).toInt() }
         TrackingState.update { it.copy(scheduleDeltaSec = deltaMs?.let { d -> (d / 1000).toInt() }, slackSec = slack, etaWallMs = eta, plannedArrivalMs = plannedArrivalWall) }
-        if (deltaMs == null || t.remaining == 0 && !t.estimated) return
+        // 마지막 역(추정 포함)에 닿은 뒤로는 '늦어지고 있어요' 알림·진동을 하지 않음
+        if (deltaMs == null || t.remaining == 0) return
 
         val min = (deltaMs / 60_000L).toInt()   // 0쪽으로 버림
         val last = lastNotifiedMin
@@ -500,6 +539,7 @@ class TrackingService : Service() {
                     else -> "⏱ 계획보다 ${-min}분 빨리 가고 있어요"
                 }
                 Notifications.schedule(this, title, detail)
+                log("알림: $title · $detail" + if (slack != null && slack < 0) " (진동)" else "")
                 // 약속에 늦을 상황이면 진동으로 확실히 알림
                 if (slack != null && slack < 0) AlarmPlayer.short(this, false)
                 lastNotifiedMin = min
@@ -583,6 +623,7 @@ class TrackingService : Service() {
             }
         }
         val actualTotal = Math.round((now - startedAt) / 60_000.0).toInt()
+        log("이동 기록: 출발 지연 ${leaveDelay}분 · 목표 대비 ${arriveDelay}분 · 소요 계획 ${plannedTotal}분/실제 ${actualTotal}분 · 구간 ${segs.joinToString { "${it.label} ${it.planned}→${it.actual}" }}")
         com.daitday.subwayalarm.data.Predictor.record(
             this, tripFavId,
             com.daitday.subwayalarm.data.Predictor.Trip(
@@ -608,6 +649,7 @@ class TrackingService : Service() {
     }
 
     private fun finishAfterArrival() {
+        log("도착 처리: 기록 저장·추적 종료")
         recordTripOutcome()
         motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
@@ -625,6 +667,7 @@ class TrackingService : Service() {
     }
 
     private fun stopTracking() {
+        log("추적 중지 (사용자/앱)")
         motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
         tickJob?.cancel()
@@ -654,6 +697,10 @@ class TrackingService : Service() {
     }
 
     companion object {
+        /** 시간 추정 '곧 도착' 뒤 이보다 늦게 GPS로 확인되면 조용히 처리 */
+        const val LATE_CONFIRM_MS = 3 * 60_000L
+        /** 마지막 역 추정 도착 뒤 (내려서 걷는 시간 +) 이만큼 GPS 확인이 없으면 도착으로 처리 */
+        const val END_GRACE_MS = 10 * 60_000L
         const val ACTION_START = "com.daitday.subwayalarm.START"
         const val ACTION_STOP = "com.daitday.subwayalarm.STOP"
         const val ACTION_BOARDED = "com.daitday.subwayalarm.BOARDED"

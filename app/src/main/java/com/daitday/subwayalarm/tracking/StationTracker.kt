@@ -91,7 +91,9 @@ class StationTracker(
      * 계획 구간 시간의 90%까지만 빼서, 그보다 오래 걸리면(정체·대기) 그만큼은 실제로 늦어지는 것으로 봐요.
      */
     fun spentInCurrentSec(nowMs: Long): Double {
-        if (awaitingFirstFix || currentIndex >= lastIndex) return 0.0
+        if (awaitingFirstFix) return 0.0
+        // 마지막 역(추정 포함)에 닿은 뒤: 내려서 걷는 시간도 흐른 만큼 줄어듦 (도착 예정이 계속 밀리지 않게)
+        if (currentIndex >= lastIndex) return ((nowMs - currentAt) / 1000.0).coerceAtLeast(0.0)
         val planned = seg(currentIndex) * paceAt(currentIndex)
         return ((nowMs - currentAt) / 1000.0).coerceIn(0.0, planned * SPENT_CAP)
     }

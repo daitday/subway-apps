@@ -210,6 +210,7 @@ object Calibrator {
             }
         }
         if (changes.isNotEmpty()) {
+            changes.forEach { AppLog.i(c, "보정", "경로 $favId [${dowName(it.dow)}] ${it.label} ${it.fromShown}→${it.to}분") }
             saveLayers(c, favId, l)
             saveLog(c, favId, log(c, favId) + changes)
         }

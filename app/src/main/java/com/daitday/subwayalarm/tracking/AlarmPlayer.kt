@@ -55,6 +55,7 @@ object AlarmPlayer {
     /** 기상 알람: 고른 벨소리를 점점 크게, 끌 때까지(최대 5분) + 진동. 벨소리 재생이 안 되면 기본 알람음 */
     fun wake(context: Context, key: String) {
         appContext = context.applicationContext
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "벨소리 재생(기상): $key")
         stopInternal(context)
         if (!WakeSound.play(context, key, loop = true, rampUp = true)) {
             arrival(context, sound = true, maxMs = WAKE_MAX_MS)
@@ -67,6 +68,7 @@ object AlarmPlayer {
 
     fun arrival(context: Context, sound: Boolean, maxMs: Long = ARRIVAL_MAX_MS) {
         appContext = context.applicationContext
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "알람음·진동 재생 (소리=$sound, 최대 ${maxMs / 1000}초)")
         stopInternal(context)
         // 반복(끌 때까지)이 아니라 정해진 횟수만 울리고 휴대폰이 알아서 멈춤 — 앱이 잠들어도 계속 울리지 않게
         vibrator(context).vibrate(VibrationEffect.createWaveform(ARRIVAL_PATTERN, -1))
@@ -92,6 +94,7 @@ object AlarmPlayer {
 
     fun stop(context: Context) {
         generation++
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "끄기 (소리·진동·울림 서비스 정지)")
         Voice.stop()
         stopInternal(context)
         NotificationManagerCompat.from(context).cancel(Notifications.ID_ARRIVAL)
@@ -118,6 +121,7 @@ object AlarmPlayer {
 /** 알림의 "알람 끄기" 버튼 */
 class AlarmStopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "알림의 '알람 끄기' 또는 밀어서 지움 (nid=${intent.getIntExtra("nid", -1)})")
         AlarmPlayer.stop(context)
         // 기상 알람을 알림에서 끈 경우도 '일어난 시각'으로 기록
         if (intent.getBooleanExtra("wake", false)) com.daitday.subwayalarm.data.Prefs(context).recordWake()
