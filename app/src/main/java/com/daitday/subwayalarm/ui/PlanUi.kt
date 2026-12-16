@@ -245,6 +245,8 @@ data class TimeCalc(
     /** 첫 탈것 타는 시각과 이름 */
     val boardAt: LocalTime?,
     val firstRide: TimeItem?,
+    /** 🛡 지각 방지 조건으로 더 일찍 나서는 분 */
+    val guardMin: Int = 0
 )
 
 fun timePlanCalc(ctx: android.content.Context, vm: AppViewModel, built: BuiltPlan, now: LocalTime = LocalTime.now()): TimeCalc {
@@ -276,16 +278,19 @@ fun timePlanCalc(ctx: android.content.Context, vm: AppViewModel, built: BuiltPla
         LocalTime.of(learnedBoard / 60, learnedBoard % 60).minusSeconds(preItems.sumOf { built.itemSeconds(it, overrides) }.toLong())
     } else start0
     val arriveGoal = startNeed.plusSeconds(total.toLong())
+    // 🛡 지각 방지 조건: 늦었던 날 AI가 붙인 만큼 더 일찍 나섬 (목표 도착 시각은 그대로)
+    val guardMin = if (byArrival) vm.guardMin(planDay) else 0
+    val startGuard = startNeed.minusMinutes(guardMin.toLong())
     val readyLate: Int = if (byArrival && vm.planReady >= 0) {
-        var d = vm.planReady + vm.planReadyDelay - (startNeed.hour * 60 + startNeed.minute)
+        var d = vm.planReady + vm.planReadyDelay - (startGuard.hour * 60 + startGuard.minute)
         if (d > 720) d -= 1440
         if (d < -720) d += 1440
         d.coerceAtLeast(0)
     } else 0
-    val start: LocalTime = startNeed.plusMinutes(readyLate.toLong())
+    val start: LocalTime = startGuard.plusMinutes(readyLate.toLong())
     val arrive = start.plusSeconds(total.toLong())
     val boardAt = firstRideItem?.let { r -> start.plusSeconds(built.items.takeWhile { it !== r }.sumOf { built.itemSeconds(it, overrides) }.toLong()) }
-    return TimeCalc(byArrival, buffer, boardLearn, overrides, total, startNeed, arriveGoal, readyLate, start, arrive, boardAt, firstRideItem)
+    return TimeCalc(byArrival, buffer, boardLearn, overrides, total, startNeed, arriveGoal, readyLate, start, arrive, boardAt, firstRideItem, guardMin)
 }
 
 /**
@@ -324,6 +329,10 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("⏰ 시간 계획", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        if (calc.guardMin > 0) Text(
+            "🛡 지각 방지 조건 +${calc.guardMin}분 → 나설 시각을 그만큼 당겼어요 (경로 카드에서 확인·해제)",
+            fontSize = 13.sp, color = Color(0xFFFFC947),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = !byArrival, onClick = { vm.setPlanMode(false) }, label = { Text("나서는 시각 기준") })
             FilterChip(selected = byArrival, onClick = { vm.setPlanMode(true) }, label = { Text("약속 시각 기준") })
@@ -859,5 +868,28 @@ private fun AiSection(vm: AppViewModel, start: LocalTime, now: LocalTime) {
             }
         }
         Text("휴대폰 안에서만 학습해요 (기록 ${trips}번, 최근 90일)", fontSize = 11.sp, color = AppColors.TextSecondary)
+    }
+}
+
+
+/** 🛡 이 경로에 AI가 붙인 지각 방지 조건 (경로 카드) */
+@Composable
+fun GuardList(vm: AppViewModel) {
+    val list = vm.guards()
+    if (list.isEmpty()) return
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xFF2E2A1E), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("🛡 AI가 추가한 조건 · 늦었던 날을 분석해서 더 일찍 나서게 해요", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFC947))
+        list.forEach { g ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("+${g.minutes}분 · ${g.scopeText()} · ${g.cause}", fontSize = 14.sp, color = AppColors.TextPrimary)
+                    Text(g.why + " · 여유 있게 도착하는 날이 이어지면 스스로 줄여요", fontSize = 12.sp, color = AppColors.TextSecondary)
+                }
+                TextButton(onClick = { vm.removeGuard(g.id) }) { Text("해제", fontSize = 13.sp) }
+            }
+        }
     }
 }

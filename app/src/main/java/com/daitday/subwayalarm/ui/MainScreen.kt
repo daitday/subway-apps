@@ -237,6 +237,7 @@ fun MainScreen(
                         modifier = Modifier.fillMaxWidth().background(AppColors.Background, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
+                if (vm.draft == null) GuardList(vm)
                 if (vm.draft == null) {
                     var calib by remember { mutableStateOf(false) }
                     TextButton(onClick = { calib = true }) {
@@ -804,6 +805,9 @@ private fun StatusBoard(
                     )
                 }
                 vm.aiSummary()?.let { Text(it, fontSize = 13.sp, color = AppColors.Lavender) }
+                vm.guards().takeIf { it.isNotEmpty() }?.let { g ->
+                    Text("🛡 조건 ${g.size}개 · 그날 해당하는 만큼 일찍 나서요 (최대 +${g.sumOf { it.minutes }.coerceAtMost(20)}분)", fontSize = 13.sp, color = Color(0xFFFFC947))
+                }
                 if (saved != null && vm.aiPredict) {
                     vm.routePrediction(java.time.LocalDate.now())?.takeIf { it.minutes > 0 }?.let { p ->
                         Text("🤖 오늘은 ${p.minutes}분 일찍 나서세요 (알람에 반영됨)", fontSize = 14.sp, color = Color(0xFFFFC947))

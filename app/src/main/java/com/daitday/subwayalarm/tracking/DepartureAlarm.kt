@@ -328,7 +328,9 @@ object DepartureAlarm {
     /** 🤖 그날 앞당길 분 = 지각 예측 + 그 요일 구간 보정 (계획보다 더 걸리는 분) */
     fun earlyFor(context: Context, prefs: Prefs, a: AlarmItem, date: java.time.LocalDate): Int =
         predictFor(context, prefs, a, date) +
-            (a.favoriteId?.let { com.daitday.subwayalarm.data.Calibrator.extraMinFor(context, it, date.dayOfWeek.value) } ?: 0)
+            (a.favoriteId?.let { com.daitday.subwayalarm.data.Calibrator.extraMinFor(context, it, date.dayOfWeek.value) } ?: 0) +
+            // 🛡 지각 방지 조건 (늦었던 날 AI가 붙인 변수)
+            (a.favoriteId?.let { com.daitday.subwayalarm.data.Guard.extraMin(context, it, date, weatherKindFor(prefs, it, date)) } ?: 0)
 
     /** 🤖 그날 앞당길 분 (예측을 껐거나 기록이 부족하면 0) */
     fun predictFor(context: Context, prefs: Prefs, a: AlarmItem, date: java.time.LocalDate): Int {

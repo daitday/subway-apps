@@ -429,6 +429,10 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                             DevButton("+ 수요일 제시간 ×3", Modifier.weight(1f)) { vm.addFakeTripsOn(3, 0); refresh++; note("가짜 기록: 수요일 ×3") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DevButton("🛡 5분 늦은 도착 시험", Modifier.weight(1f)) { vm.testGuard(favId, 5); refresh++; note("조건 시험: 5분 늦음") }
+                            DevButton("🛡 6분 여유 도착 시험", Modifier.weight(1f)) { vm.testGuard(favId, -6); refresh++; note("조건 시험: 6분 여유") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DevButton("지금 보정 분석", Modifier.weight(1f)) { vm.runCalibrationNow(favId); refresh++; note("보정 분석 실행") }
                             DevButton("이 경로 기록 지우기", Modifier.weight(1f)) { vm.clearRouteRecords(favId); refresh++; note("경로 기록 지움") }
                         }

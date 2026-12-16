@@ -506,6 +506,19 @@ class TrackingService : Service() {
     private fun liveRemain(t: StationTracker): Int =
         (remainBase - t.spentInCurrentSec(SystemClock.elapsedRealtime())).toInt().coerceAtLeast(0)
 
+    /** 지금 늦어지는 이유 (알림용 한 줄) */
+    private fun lateReason(t: StationTracker): String {
+        val r = route ?: return "예상보다 오래 걸려요"
+        val here = r.stops.getOrNull(t.currentIndex)?.station?.name.orEmpty()
+        return when {
+            t.awaitingFirstFix -> "아직 출발이 확인되지 않았어요 (안내보다 늦게 나섬)"
+            t.holdNote.contains("기다리는") -> "${here}에서 계획보다 오래 기다리고 있어요 (버스가 늦게 옴)"
+            (t.activePace ?: 1.0) >= 1.1 -> "지금 탄 ${if (r.stops[t.currentIndex].station.isBus) "버스" else "차"}가 계획보다 ${Math.round(((t.activePace ?: 1.0) - 1) * 100)}% 느려요 (정체)"
+            t.estimated && !r.stops[t.currentIndex].station.isBus -> "지하철 구간이라 위치를 시간으로 추정 중 · 앞 구간에서 늦어졌어요"
+            else -> "$here 까지 오는 동안 계획보다 늦어졌어요"
+        }
+    }
+
     private fun updateSchedule() {
         val r = route ?: return
         val t = tracker ?: return
@@ -543,7 +556,7 @@ class TrackingService : Service() {
                     min > 0 -> "⏱ 계획보다 ${min}분 늦어지고 있어요"
                     else -> "⏱ 계획보다 ${-min}분 빨리 가고 있어요"
                 }
-                Notifications.schedule(this, title, detail)
+                Notifications.schedule(this, title, if (min > 0) "왜: ${lateReason(t)} · $detail" else detail)
                 log("알림: $title · $detail" + if (slack != null && slack < 0) " (진동)" else "")
                 // 약속에 늦을 상황이면 진동으로 확실히 알림
                 if (slack != null && slack < 0) AlarmPlayer.short(this, false)
@@ -662,12 +675,19 @@ class TrackingService : Service() {
             this, tripFavId, prefs.legMinutes(),
             rideDefault = { key -> b?.items?.firstOrNull { it.key == key }?.let { Math.round(b.itemSeconds(it, emptyMap()) / 60.0).toInt() } },
         )
-        val dowN = com.daitday.subwayalarm.data.Calibrator.countFor(this, tripFavId, today.dayOfWeek.value)
         val name = prefs.favorites().firstOrNull { it.id == tripFavId }?.title ?: "이 경로"
-        val dn = com.daitday.subwayalarm.data.Calibrator.dowName(today.dayOfWeek.value)
-        if (changes.isNotEmpty()) {
+        // 🛡 목표보다 늦었으면 원인을 따져 '다음부터 이만큼 일찍' 조건을 경로에 붙임 (넉넉했으면 줄임)
+        val calibratedMin = changes.filter { it.dow == com.daitday.subwayalarm.data.Calibrator.ALL || it.dow == today.dayOfWeek.value }
+            .sumOf { (it.to - it.fromShown).coerceAtLeast(0) }
+        val segOver = segs.filter { com.daitday.subwayalarm.data.Calibrator.plausible(it) }.map { it.label to (it.actual - it.planned) }
+        val guard = com.daitday.subwayalarm.data.Guard.learn(
+            this, tripFavId, name, today, DepartureAlarm.weatherKindFor(prefs, tripFavId, today),
+            late = arriveDelay, leaveDelay = if (departWall != null) leaveDelay else 0, segOver = segOver, calibratedMin = calibratedMin,
+        )
+        if (guard != null) Notifications.schedule(this, guard.title, guard.text)
+        else if (changes.isNotEmpty()) {
             Notifications.schedule(
-                this, "🤖 '$name' ${dn}요일 ${dowN}번째 분석 → 구간 시간 보정",
+                this, "🤖 '$name' 분석 → 구간 시간 보정",
                 changes.joinToString(" · ") { "${com.daitday.subwayalarm.data.Calibrator.dowName(it.dow)} ${it.label} ${it.fromShown}→${it.to}분" } + " · 다음 알람부터 반영돼요",
             )
         }

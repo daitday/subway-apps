@@ -655,6 +655,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearRouteRecords(favId: Long) {
+        com.daitday.subwayalarm.data.Guard.clear(getApplication(), favId)
         com.daitday.subwayalarm.data.Predictor.clear(getApplication(), favId)
         com.daitday.subwayalarm.data.Calibrator.clear(getApplication(), favId)
         aiTick++; rescheduleDeparture()
@@ -688,6 +689,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val ok = ds?.let { " · 🎯 정시 ${it.onTime}/${it.n}" } ?: ""
         return head + adj + ok + if (n < C.MIN_SAMPLES && extra == 0) " · 도착하면 알아서 배워요" else ""
+    }
+
+    // ---- 🛡 지각 방지 조건 ----
+    fun guards(): List<com.daitday.subwayalarm.data.Guard.Cond> {
+        aiTick
+        val f = favoriteForCurrent() ?: return emptyList()
+        return com.daitday.subwayalarm.data.Guard.list(getApplication(), f.id)
+    }
+
+    fun guardMin(date: java.time.LocalDate): Int {
+        aiTick
+        val f = favoriteForCurrent() ?: return 0
+        return com.daitday.subwayalarm.data.Guard.extraMin(getApplication(), f.id, date, DepartureAlarm.weatherKindFor(prefs, f.id, date))
+    }
+
+    /** 관리자: 목표보다 [late]분 늦게 도착한 것으로 조건 만들기 시험 */
+    fun testGuard(favId: Long, late: Int) {
+        val f = favorites.firstOrNull { it.id == favId } ?: return
+        val d = java.time.LocalDate.now()
+        val o = com.daitday.subwayalarm.data.Guard.learn(
+            getApplication(), favId, f.title, d, "", late = late, leaveDelay = 0,
+            segOver = listOf("구로11번 버스" to (late - 1).coerceAtLeast(0)), calibratedMin = 0,
+        )
+        o?.let { com.daitday.subwayalarm.tracking.Notifications.schedule(getApplication(), it.title, it.text) }
+        aiTick++; rescheduleDeparture()
+        message = o?.title ?: "조건 변화 없음"
+    }
+
+    fun removeGuard(id: Long) {
+        val f = favoriteForCurrent() ?: return
+        com.daitday.subwayalarm.data.Guard.remove(getApplication(), f.id, id)
+        aiTick++; rescheduleDeparture()
+        message = "🛡 조건을 해제했어요"
     }
 
     /** 관리자: 그 요일 날짜로 가짜 기록 [count]개 (요일별 보정 시험용) */
