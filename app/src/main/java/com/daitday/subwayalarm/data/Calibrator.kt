@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 /**
  * 🤖 AI 보정 (요일별): 저장 경로마다 도착할 때 모은 '구간별 계획 vs 실제'를 요일별로 분석해요.
+ *  - 전체(요일 무관) 보정은 첫 기록부터 시작: 1번이면 늦었던 만큼의 2/3, 2번이면 4/5를 반영(빨랐던 건 더 천천히).
  *  - 같은 요일에 같은 구간을 3번 이상 다니면, 그 요일의 실제(최근 5번 중앙값)가 계획과 2분 이상 다른 구간을
  *    '그 요일 전용'으로 고쳐요. 예) 월요일만 구로11번 12→17분 (월요일 출근길 정체).
  *  - 그 요일 기록이 아직 3번이 안 되면, 요일 상관없이 모은 전체 기록(3번 이상)으로 고친 값을 써요.
@@ -192,14 +193,24 @@ object Calibrator {
             val bySeg = scoped.flatMap { it.segs }.groupBy { it.key }
             for ((key, list) in bySeg) {
                 val last = list.takeLast(USE_LAST)
-                if (last.size < MIN_SAMPLES) continue
+                // 요일 전용은 그 요일 3번부터. 전체(요일 무관)는 첫 기록부터 조금씩 (아래 w)
+                if (last.size < (if (scope == ALL) 1 else MIN_SAMPLES)) continue
                 val med = median(last.map { it.actual })
                 val latest = last.last()
                 val orig = base[key] ?: rideDefault(key) ?: (latest.planned - latest.plannedWait)
                 // 지금 이 범위(요일)에서 쓰이는 탑승 시간
                 val current = (if (scope == ALL) l[ALL]?.get(key) else effective(l, scope, key)?.second)?.to ?: orig
                 if (kotlin.math.abs(med - (latest.plannedWait + current)) < MIN_DIFF) continue
-                val ride = (med - latest.plannedWait).coerceAtLeast(1)
+                val full = med - latest.plannedWait
+                // 기록이 적을 때는 차이의 일부만 반영. 지각노노답게 '느렸던 쪽'은 빨리(1번 2/3, 2번 4/5),
+                // '빨랐던 쪽'은 천천히(1번 1/3, 2번 1/2) 따라가요. 3번부터는 그대로.
+                val n = last.size
+                val w = when {
+                    n >= MIN_SAMPLES -> 1.0
+                    full > orig -> n / (n + 0.5)
+                    else -> n / (n + 2.0)
+                }
+                val ride = Math.round(orig + (full - orig) * w).toInt().coerceAtLeast(1)
                 if (ride == current) continue
                 val layer = l.getOrPut(scope) { mutableMapOf() }
                 // 요일 보정이 전체 보정과 같아지면 요일 층은 지워서 단순하게
