@@ -63,7 +63,8 @@ object AutoTrack {
             if (!raw.enabled) continue
             val a = AlarmItem.withLearning(context, raw)
             val favId = raw.favoriteId ?: continue
-            fun startOf(now: LocalDateTime) = nextStart(a, now)?.let { st -> st.minusMinutes(DepartureAlarm.earlyFor(context, prefs, a, st.toLocalDate()).toLong()) }
+            val habit = com.daitday.subwayalarm.data.Habit.shiftMin(context, favId)
+            fun startOf(now: LocalDateTime) = nextStart(a, now)?.let { st -> st.minusMinutes(DepartureAlarm.earlyFor(context, prefs, a, st.toLocalDate()).toLong() + habit) }
             var at = startOf(LocalDateTime.now()) ?: continue
             // 이번 회차를 이미 처리(시작·건너뜀)했으면 다음 회차로.
             // 예전엔 시작 시각이 지났어도 나설 시각 전이면 같은 회차를 '3초 뒤'로 다시 잡아서,

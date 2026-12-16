@@ -656,6 +656,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearRouteRecords(favId: Long) {
         com.daitday.subwayalarm.data.Guard.clear(getApplication(), favId)
+        com.daitday.subwayalarm.data.Habit.clear(getApplication(), favId)
         com.daitday.subwayalarm.data.Predictor.clear(getApplication(), favId)
         com.daitday.subwayalarm.data.Calibrator.clear(getApplication(), favId)
         aiTick++; rescheduleDeparture()
@@ -715,6 +716,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         o?.let { com.daitday.subwayalarm.tracking.Notifications.schedule(getApplication(), it.title, it.text) }
         aiTick++; rescheduleDeparture()
         message = o?.title ?: "조건 변화 없음"
+    }
+
+    /** 🚪 이 경로 출발 습관: 알람을 먼저 울리는 분과 최근 기록 */
+    fun departHabit(): Pair<Int, List<com.daitday.subwayalarm.data.Habit.Entry>> {
+        aiTick
+        val f = favoriteForCurrent() ?: return 0 to emptyList()
+        return com.daitday.subwayalarm.data.Habit.shiftMin(getApplication(), f.id) to com.daitday.subwayalarm.data.Habit.entries(getApplication(), f.id)
+    }
+
+    fun resetHabit() {
+        val f = favoriteForCurrent() ?: return
+        com.daitday.subwayalarm.data.Habit.clear(getApplication(), f.id)
+        aiTick++; rescheduleDeparture()
+        message = "🚪 출발 습관 기록을 지웠어요"
     }
 
     fun removeGuard(id: Long) {

@@ -153,7 +153,9 @@ object DepartureAlarm {
             // 최근 탑승 기록을 매번 새로 반영 (어제 탄 기록이 오늘 밤 예약에 바로 반영)
             val a = AlarmItem.withLearning(context, raw)
             if (!a.enabled || !a.hasTarget || (!a.wakeOn && !a.departOn)) continue
-            val baseLeave = nextLeave(a, now) ?: continue
+            // 🚪 출발 습관만큼 알람이 먼저 울리니, 회차도 그만큼 앞당겨 판단 (먼저 울린 나서기 알람 뒤 같은 회차를 다시 잡지 않게)
+            val habit = a.favoriteId?.let { com.daitday.subwayalarm.data.Habit.shiftMin(context, it) } ?: 0
+            val baseLeave = nextLeave(a, now.plusMinutes(habit.toLong())) ?: continue
             // 🤖 AI 예측: 이 경로·요일·날씨라면 평소보다 몇 분 일찍 나서야 하는지 (기록 3번부터)
             // + 🤖 요일별 보정(예: 월요일은 버스가 5분 더 걸림)
             val leave = baseLeave.minusMinutes(earlyFor(context, prefs, a, baseLeave.toLocalDate()).toLong())
@@ -182,12 +184,16 @@ object DepartureAlarm {
                     add(STAGE_LEAVE to leave)
                 } else add(STAGE_RESCHEDULE to leave)
             }
+            // 🚪 출발 습관: 평소 늦게 나서는 만큼 기상·준비·5분 전·나서기 알람을 먼저 (나설 시각 자체는 그대로)
+            val stagesShifted = if (habit <= 0) stages else stages.map { (st, t) ->
+                if (st == STAGE_RESCHEDULE || st == STAGE_WEATHER_EVE) st to t else st to t.minusMinutes(habit.toLong())
+            }
             com.daitday.subwayalarm.data.AppLog.i(
                 context, "알람", "예약 '${a.name.ifBlank { "알람" }}'(id=${a.id}): 나서기 ${leave.toLocalDate()} ${leave.toLocalTime().withNano(0)}" +
-                    " (기본 ${baseLeave.toLocalTime().withNano(0)}) · " +
-                    stages.filter { it.second.isAfter(now) }.joinToString(", ") { "${stageName(it.first)} ${it.second.toLocalTime().withNano(0)}" },
+                    " (기본 ${baseLeave.toLocalTime().withNano(0)}${if (habit > 0) ", 출발 습관 알람 ${habit}분 먼저" else ""}) · " +
+                    stagesShifted.filter { it.second.isAfter(now) }.joinToString(", ") { "${stageName(it.first)} ${it.second.toLocalTime().withNano(0)}" },
             )
-            for ((stage, time) in stages) {
+            for ((stage, time) in stagesShifted) {
                 if (!time.isAfter(now)) continue
                 val c = code(a.id, stage)
                 set(
@@ -310,7 +316,10 @@ object DepartureAlarm {
         AlarmPlayer.stop(context)
         AlarmRingService.stop(context)
         NotificationManagerCompat.from(context).cancel(nid)
-        if (alarmId != TEST_ALARM_ID) Prefs(context).recordWake()
+        if (alarmId != TEST_ALARM_ID) {
+            Prefs(context).recordWake()
+            Prefs(context).alarms.firstOrNull { it.id == alarmId }?.favoriteId?.let { com.daitday.subwayalarm.data.Habit.noteWoke(context, it, System.currentTimeMillis()) }
+        }
     }
 
     /** 이 회차가 끝났을 때: 한 번만 알람이면 끄고, 반복이면 다음 회차 예약 */
@@ -370,6 +379,11 @@ object DepartureAlarm {
             com.daitday.subwayalarm.data.Predictor.predict(context, f, leaveZ.toLocalDate(), weatherKindFor(prefs, f, leaveZ.toLocalDate()))
         }?.takeIf { it.minutes > 0 }
         val aiNote = ai?.let { "🤖 오늘은 ${it.minutes}분 일찍 (${it.reasons.drop(1).ifEmpty { it.reasons }.joinToString(" · ")}) · " } ?: ""
+        // 🚪 출발 습관만큼 먼저 울린 경우: 실제 나설 시각까지 남은 분
+        val minsLeft = ((leaveAt - System.currentTimeMillis() + 30_000) / 60_000).toInt().coerceAtLeast(0)
+        val habit = a.favoriteId?.let { com.daitday.subwayalarm.data.Habit.shiftMin(context, it) } ?: 0
+        val habitNote = if (habit > 0) " · 평소 ${habit}분 늦게 나서서 미리 알려드려요" else ""
+        if (stage == STAGE_WAKE && snoozeCount == 0) a.favoriteId?.let { com.daitday.subwayalarm.data.Habit.noteWakeAlarm(context, it, System.currentTimeMillis()) }
         // 다시 알림이면: 지금 일어나도 계획이 다 들어가는지, 무엇을 줄이거나 못 하는지
         val over = if (stage == STAGE_WAKE && snoozeCount > 0) Oversleep.forAlarm(context, alarmId, leaveAt, 0) else null
         val (title, text) = when {
@@ -386,7 +400,9 @@ object DepartureAlarm {
                 val item = routine.getOrNull(stage - STAGE_STEP_BASE)
                 "다음: ${item?.emoji ?: ""} ${item?.label ?: "준비"}" to "${item?.minutes ?: 0}분 · $clock 에 나서야 해요"
             }
-            stage == STAGE_SOON -> "5분 뒤 출발이에요" to "$clock 에 나서야 🎯 $goal 에 도착해요 · 신발 신을 시간!$lateNote"
+            stage == STAGE_SOON -> "${minsLeft}분 뒤 출발이에요" to "$clock 에 나서야 🎯 $goal 에 도착해요 · 신발 신을 시간!$habitNote$lateNote"
+            minsLeft >= 1 -> "🚪 ${minsLeft}분 뒤 나서야 해요 ($clock)" to "지금 신발 신고 나갈 준비! $habitNote · " + aiNote +
+                (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표$lateNote · 눌러서 추적 시작"
             else -> "지금 나서세요!" to aiNote + (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표 ($target $label)$lateNote · 눌러서 추적 시작"
         }
         ReminderScheduler.createChannel(context)

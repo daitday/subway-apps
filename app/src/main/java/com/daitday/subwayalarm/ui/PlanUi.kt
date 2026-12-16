@@ -329,6 +329,9 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("⏰ 시간 계획", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        vm.departHabit().first.takeIf { it > 0 }?.let { h ->
+            Text("🚪 출발 습관 보정: 기상·나서기 알람이 ${h}분 먼저 울려요 (나설 시각 ${hhmm(calc.start)} 그대로)", fontSize = 13.sp, color = Color(0xFF7FD6E8))
+        }
         if (calc.guardMin > 0) Text(
             "🛡 지각 방지 조건 +${calc.guardMin}분 → 나설 시각을 그만큼 당겼어요 (경로 카드에서 확인·해제)",
             fontSize = 13.sp, color = Color(0xFFFFC947),
@@ -876,6 +879,31 @@ private fun AiSection(vm: AppViewModel, start: LocalTime, now: LocalTime) {
 @Composable
 fun GuardList(vm: AppViewModel) {
     val list = vm.guards()
+    val (habit, hist) = vm.departHabit()
+    if (hist.isNotEmpty()) {
+        val recent = hist.takeLast(5)
+        Column(
+            Modifier.fillMaxWidth().background(Color(0xFF1E2A2E), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (habit > 0) "🚪 출발 습관: 평소 ${habit}분 늦게 나서요 → 알람 ${habit}분 먼저" else "🚪 출발 습관: 제때 나서고 있어요 👍",
+                    fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7FD6E8), modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { vm.resetHabit() }) { Text("초기화", fontSize = 12.sp) }
+            }
+            Text(
+                "최근 나선 기록: " + recent.joinToString("  ") { e ->
+                    val d = java.time.LocalDate.ofEpochDay(e.day)
+                    "${d.monthValue}/${d.dayOfMonth} " + (if (e.leaveDelay > 0) "+${e.leaveDelay}분" else if (e.leaveDelay < 0) "${e.leaveDelay}분" else "정시") +
+                        (e.wakeLate?.takeIf { it > 0 }?.let { "(기상+$it)" } ?: "")
+                },
+                fontSize = 12.sp, color = AppColors.TextSecondary,
+            )
+            Text("나설 시각은 그대로, 알람만 먼저 울려서 제때 나서게 해요. 제때 나서는 날이 이어지면 저절로 줄어요.", fontSize = 12.sp, color = AppColors.TextSecondary)
+        }
+    }
     if (list.isEmpty()) return
     Column(
         Modifier.fillMaxWidth().background(Color(0xFF2E2A1E), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 10.dp),

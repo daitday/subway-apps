@@ -559,7 +559,8 @@ class TrackingService : Service() {
                 Notifications.schedule(this, title, if (min > 0) "왜: ${lateReason(t)} · $detail" else detail)
                 log("알림: $title · $detail" + if (slack != null && slack < 0) " (진동)" else "")
                 // 약속에 늦을 상황이면 진동으로 확실히 알림
-                if (slack != null && slack < 0) AlarmPlayer.short(this, false)
+                // 아직 안 나섰는데 나설 시각이 2분 넘게 지났어도 진동 (출발부터 늦지 않게)
+                if ((slack != null && slack < 0) || (t.awaitingFirstFix && min >= 2)) AlarmPlayer.short(this, false)
                 lastNotifiedMin = min
             }
         }
@@ -680,9 +681,27 @@ class TrackingService : Service() {
         val calibratedMin = changes.filter { it.dow == com.daitday.subwayalarm.data.Calibrator.ALL || it.dow == today.dayOfWeek.value }
             .sumOf { (it.to - it.fromShown).coerceAtLeast(0) }
         val segOver = segs.filter { com.daitday.subwayalarm.data.Calibrator.plausible(it) }.map { it.label to (it.actual - it.planned) }
+        // 🚪 출발 습관: 위치로 나선 시각을 잰 날만 기록. 늦게 나선 건 '알람 먼저'로 막고, 🛡 조건은 이동 중 늦어진 것만
+        val departLate = if (departWall != null) leaveDelay else 0
+        if (departWall != null) {
+            val wakeLate = com.daitday.subwayalarm.data.Habit.wakeLateToday(this, tripFavId)
+            val before = com.daitday.subwayalarm.data.Habit.shiftMin(this, tripFavId)
+            com.daitday.subwayalarm.data.Habit.record(this, tripFavId, today, leaveDelay, wakeLate)
+            val after = com.daitday.subwayalarm.data.Habit.shiftMin(this, tripFavId)
+            log("출발 습관: 오늘 ${leaveDelay}분 (기상 ${wakeLate ?: "-"}분 늦음) · 알람 먼저 ${before}→${after}분")
+            if (leaveDelay >= 2) {
+                Notifications.schedule(
+                    this, "🚪 '$name' 안내보다 ${leaveDelay}분 늦게 나섰어요",
+                    "원인: ${com.daitday.subwayalarm.data.Habit.cause(leaveDelay, wakeLate)}. " +
+                        (if (after > 0) "다음부터 기상·나서기 알람을 ${after}분 먼저 울려서 제때 나서게 할게요" else "다음엔 알람에 맞춰 나서 볼까요?"),
+                )
+            } else if (before > after) {
+                Notifications.schedule(this, "🚪 '$name' 제때 나섰어요 👍", "알람을 먼저 울리는 시간을 ${before}→${after}분으로 줄였어요")
+            }
+        }
         val guard = com.daitday.subwayalarm.data.Guard.learn(
             this, tripFavId, name, today, DepartureAlarm.weatherKindFor(prefs, tripFavId, today),
-            late = arriveDelay, leaveDelay = if (departWall != null) leaveDelay else 0, segOver = segOver, calibratedMin = calibratedMin,
+            late = arriveDelay - departLate.coerceAtLeast(0), leaveDelay = 0, segOver = segOver, calibratedMin = calibratedMin,
         )
         if (guard != null) Notifications.schedule(this, guard.title, guard.text)
         else if (changes.isNotEmpty()) {
