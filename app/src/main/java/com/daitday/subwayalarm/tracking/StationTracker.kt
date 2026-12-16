@@ -90,6 +90,9 @@ class StationTracker(
      * 이걸 안 빼면 다음 역이 확인될 때까지 도착 예정이 시간 흐르는 만큼 계속 늦어져요(재시작하면 돌아오던 문제).
      * 계획 구간 시간의 90%까지만 빼서, 그보다 오래 걸리면(정체·대기) 그만큼은 실제로 늦어지는 것으로 봐요.
      */
+    /** 마지막 지점에 닿은 시각(확인 또는 시간 추정, elapsedRealtime) — 아직이면 null */
+    val reachedLastAt: Long? get() = if (!awaitingFirstFix && currentIndex >= lastIndex) currentAt else null
+
     fun spentInCurrentSec(nowMs: Long): Double {
         if (awaitingFirstFix) return 0.0
         // 마지막 역(추정 포함)에 닿은 뒤: 내려서 걷는 시간도 흐른 만큼 줄어듦 (도착 예정이 계속 밀리지 않게)
@@ -157,7 +160,10 @@ class StationTracker(
         currentIndex = best
         confirmedIndex = best
         setAnchor(best, nowMs)
-        firstSeen.putIfAbsent(best, nowMs)
+        // 학습용 '그곳에 닿은 시각'은 가까이서 잡힌 것만 (지하철역 900m 밖에서 잡혀도 위치 추적엔 쓰지만,
+        // 시간 측정엔 쓰면 환승 걷기·출구 나오는 시간이 섞여서 구간 시간이 크게 부풀었음)
+        val strict = if (route.stops[best].station.isBus) STRICT_BUS_M else STRICT_SUBWAY_M
+        if (bestDist <= strict && accuracy <= strict) firstSeen.putIfAbsent(best, nowMs)
         estimated = false
         awaitingFirstFix = false
         return changed
@@ -352,6 +358,9 @@ class StationTracker(
         const val GPS_FRESH_MS = 90_000L
         /** 남은 시간에서 지나온 시간을 뺄 때 구간 계획의 몇 %까지 */
         const val SPENT_CAP = 0.9
+        /** 시간 측정에 쓸 만큼 가까이서 잡힌 것 */
+        const val STRICT_BUS_M = 150.0
+        const val STRICT_SUBWAY_M = 400.0
         const val MIN_MATCH_RADIUS_M = 350.0
         const val MAX_MATCH_RADIUS_M = 900.0
         const val BUS_MIN_RADIUS_M = 120.0

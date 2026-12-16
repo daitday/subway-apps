@@ -417,7 +417,9 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
                             trips.takeLast(8).reversed().forEach { t ->
                                 Text(
                                     "  ${LocalDate.ofEpochDay(t.day).toString().drop(5)} ${"월화수목금토일"[t.dow - 1]} ${t.weather.ifEmpty { "맑음" }} · 출발 ${sgn(t.leaveDelay)} · 목표 대비 ${sgn(t.arriveDelay)}" +
-                                        (if (t.plannedTotal > 0) " · 소요 ${t.plannedTotal}→${t.actualTotal}분" else ""),
+                                        (if (t.plannedTotal > 0) " · 소요 ${t.plannedTotal}→${if (t.actualTotal > 0) "${t.actualTotal}분" else "?"}" +
+                                            (if (!com.daitday.subwayalarm.data.Calibrator.plausibleTotal(t)) " (분석 제외)" else "") else "") +
+                                        t.segs.filterNot { com.daitday.subwayalarm.data.Calibrator.plausible(it) }.joinToString("") { " · ${it.label} ${it.planned}→${it.actual}분 측정오류 제외" },
                                     fontSize = 12.sp, fontFamily = FontFamily.Monospace,
                                 )
                             }

@@ -143,9 +143,9 @@ object Calibrator {
 
     fun stats(c: Context, favId: Long): Stats {
         val trips = Predictor.trips(c, favId)
-        val withTotal = trips.filter { it.plannedTotal > 0 && it.actualTotal > 0 }
+        val withTotal = trips.filter { plausibleTotal(it) }
         val errs = withTotal.map { (it.actualTotal - it.plannedTotal).toDouble() }
-        val bySeg = trips.flatMap { it.segs }.groupBy { it.key }
+        val bySeg = trips.flatMap { it.segs }.filter { plausible(it) }.groupBy { it.key }
         val segs = bySeg.map { (k, list) ->
             val last = list.takeLast(USE_LAST)
             SegStat(k, last.last().label, last.last().planned, median(last.map { it.actual }), last.size)
@@ -155,7 +155,7 @@ object Calibrator {
             if (ts.isEmpty()) return@mapNotNull null
             DowStat(
                 d, ts.size, ts.count { it.arriveDelay <= 0 },
-                ts.filter { it.actualTotal > 0 }.map { it.actualTotal.toDouble() }.takeIf { it.isNotEmpty() }?.average(),
+                ts.filter { plausibleTotal(it) }.map { it.actualTotal.toDouble() }.takeIf { it.isNotEmpty() }?.average(),
                 ts.map { it.arriveDelay.toDouble() }.average(),
                 extraMinFor(c, favId, d),
             )
@@ -165,7 +165,7 @@ object Calibrator {
             onTime = trips.count { it.arriveDelay <= 0 },
             avgTotalErr = errs.takeIf { it.isNotEmpty() }?.average(),
             mae = errs.takeIf { it.isNotEmpty() }?.map { kotlin.math.abs(it) }?.average(),
-            avgLeaveDelay = trips.takeIf { it.isNotEmpty() }?.map { it.leaveDelay.toDouble() }?.average(),
+            avgLeaveDelay = trips.filter { kotlin.math.abs(it.leaveDelay) <= 60 }.takeIf { it.isNotEmpty() }?.map { it.leaveDelay.toDouble() }?.average(),
             segs = segs,
             byDow = byDow,
         )
@@ -190,7 +190,7 @@ object Calibrator {
         val now = System.currentTimeMillis()
         for (scope in listOf(ALL) + (1..7)) {
             val scoped = if (scope == ALL) trips else trips.filter { it.dow == scope }
-            val bySeg = scoped.flatMap { it.segs }.groupBy { it.key }
+            val bySeg = scoped.flatMap { it.segs }.filter { plausible(it) }.groupBy { it.key }
             for ((key, list) in bySeg) {
                 val last = list.takeLast(USE_LAST)
                 // 요일 전용은 그 요일 3번부터. 전체(요일 무관)는 첫 기록부터 조금씩 (아래 w)
@@ -243,6 +243,20 @@ object Calibrator {
     }
 
     fun clear(c: Context, favId: Long) = sp(c).edit().remove("calib_$favId").remove("calibWd_$favId").apply()
+
+    /**
+     * 측정이 그럴듯한지: 지하철은 시간표대로 다녀서 계획 ±max(5분, 25%) 밖이면 측정 오류(환승 걷기·출구 시간 섞임 등)로 보고 버림.
+     * 버스는 정체가 있으니 계획의 0.5배 ~ 2.5배+5분까지.
+     */
+    fun plausible(sg: Predictor.Seg): Boolean {
+        if (sg.actual <= 0 || sg.planned <= 0) return false
+        return if (sg.key.startsWith("subway:")) kotlin.math.abs(sg.actual - sg.planned) <= maxOf(5.0, sg.planned * 0.25)
+        else sg.actual >= sg.planned * 0.5 && sg.actual <= sg.planned * 2.5 + 5
+    }
+
+    /** 전체 소요가 그럴듯한지 (앱이 꺼졌던 날의 0분, 추적을 일찍 켠 날의 2배 같은 건 제외) */
+    fun plausibleTotal(t: Predictor.Trip): Boolean =
+        t.plannedTotal > 0 && t.actualTotal > 0 && t.actualTotal >= t.plannedTotal * 0.5 && t.actualTotal <= t.plannedTotal * 2.0
 
     private fun median(v: List<Int>): Int = v.sorted().let { if (it.size % 2 == 1) it[it.size / 2] else (it[it.size / 2 - 1] + it[it.size / 2]) / 2 }
 }

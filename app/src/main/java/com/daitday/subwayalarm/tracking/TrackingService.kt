@@ -67,6 +67,8 @@ class TrackingService : Service() {
     private val firedAlerts = HashSet<String>()
     /** 시간 추정으로 '곧 도착'을 알린 시각 (내릴 곳별) — 한참 뒤에 GPS로 확인되면 조용히 처리 */
     private val estAlertAt = HashMap<String, Long>()
+    /** 마지막 역(정류장)에 닿은 시각 (elapsedRealtime) */
+    private var finalReachedAt: Long? = null
     private fun log(msg: String) = com.daitday.subwayalarm.data.AppLog.i(this, "추적", msg)
     private var lastLoggedState = ""
 
@@ -218,6 +220,7 @@ class TrackingService : Service() {
         setupSchedule(b, overrides, waits)
         firedAlerts.clear()
         estAlertAt.clear()
+        finalReachedAt = null
         log(
             "추적 시작: '${intent.getStringExtra(EXTRA_NAME).orEmpty()}' favId=${intent.getLongExtra(EXTRA_FAV, -1)} 자동=${intent.getBooleanExtra(EXTRA_AUTO, false)} " +
                 "경로 ${r.from.name}→${r.to.name} ${r.stops.size}곳",
@@ -390,6 +393,8 @@ class TrackingService : Service() {
                 // 시간 추정으로 이미 '곧 도착'을 알렸고 한참(3분+) 지나서야 GPS로 확인 = 이미 내려서 걸어가는 중
                 // → 큰 도착 알람 대신 조용히 기록만 (목적지에 다 와서 갑자기 알람이 울리던 문제)
                 val lateConfirm = estAlertAt[k]?.let { SystemClock.elapsedRealtime() - it > LATE_CONFIRM_MS } == true
+                // 마지막에 닿은 시각: 늦게 확인됐으면 '곧 도착' 추정 시각 (그 사이는 이미 내려서 걸은 시간)
+                if (isFinal) finalReachedAt = if (lateConfirm) estAlertAt[k] else SystemClock.elapsedRealtime()
                 log("GPS로 '${target.name}' 도착 확인 (최종=$isFinal, 추정 알림 뒤 늦은 확인=$lateConfirm)")
                 if (isFinal) {
                     if (lateConfirm) Notifications.alert(this, "${target.name} 도착 확인", "GPS로 도착을 확인했어요. 기록에 남겼어요.", arrival = false)
@@ -594,20 +599,41 @@ class TrackingService : Service() {
     private fun recordTripOutcome() {
         if (tripFavId < 0 || appointmentWall == null || plannedArrivalWall == 0L) return
         val now = System.currentTimeMillis()
-        val arriveDelay = Math.round((now - plannedArrivalWall) / 60_000.0).toInt().coerceIn(-60, 90)
-        val startedAt = prefs.tripBaseline?.getOrNull(0) ?: now
-        val leaveDelay = Math.round((startedAt - plannedStartWall) / 60_000.0).toInt().coerceIn(-90, 90)
+        val nowEl = SystemClock.elapsedRealtime()
+        fun wall(el: Long) = now - (nowEl - el)
         val today = java.time.LocalDate.now()
-        // 구간별 계획 vs 실제: 타는 곳 도착 → 내리는 곳 도착 (확인된 시각만)
         val b = built
         val t = tracker
+        val r0 = route
         val ov = legs()
+        // 🎯 목적지 도착 = 마지막 역에 닿은 시각 + 내려서 걷는 계획 시간
+        //   (예전: 추적이 끝난 시각 = 늦게 잡힌 GPS·10분 뒤 자동 종료 시각이라 늦게 기록됨)
+        val lastEl = finalReachedAt ?: t?.reachedLastAt ?: estAlertAt[r0?.let { "leg${it.stops.lastIndex}" }] ?: nowEl
+        val endWalkMs = if (b != null && r0 != null) b.remainingSeconds(r0.stops.lastIndex, ov) * 1000L else 0L
+        val destArrival = wall(lastEl) + endWalkMs
+        val arriveDelay = Math.round((destArrival - plannedArrivalWall) / 60_000.0).toInt().coerceIn(-60, 90)
+        // 🚶 실제로 나선 시각 = 처음 가까이서 확인된 승차 지점 시각 − (나서서 거기까지 계획 시간)
+        //   (예전: 추적을 시작한 시각 = 자동 추적은 나서기 전에 켜져서 '출발 −44분'·소요 122분처럼 엉터리)
+        val firstRideEnd = b?.items?.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE }?.end ?: 0
+        val departWall: Long? = if (b != null && t != null) {
+            t.firstSeen.filterKeys { it <= firstRideEnd }.minByOrNull { it.key }?.let { (i, el) ->
+                // 첫 정류장에서 잡힘: 나선 시각 = 그때 − 집→정류장. 중간에서 처음 잡힘: 거기까지 대기·탑승 계획도 뺌
+                val before = b.homeWalkSeconds(ov) + (b.remainingSeconds(0, ov) - b.remainingSeconds(i, ov)).coerceAtLeast(0)
+                wall(el) - before * 1000L
+            }
+        } else null
+        val startedAt = prefs.tripBaseline?.getOrNull(0) ?: now
+        // 위치로 못 잡았으면: 직접 시작한 추적은 시작 시각, 자동 추적은 모름(계획대로 나섰다고 봄)
+        val departUsed = departWall ?: if (!autoStarted) startedAt else null
+        val leaveDelay = departUsed?.let { Math.round((it - plannedStartWall) / 60_000.0).toInt().coerceIn(-60, 60) } ?: 0
+        // 구간별 계획 vs 실제: 타는 곳 도착 → 내리는 곳 도착 (가까이서 확인된 시각만)
         val segs = mutableListOf<com.daitday.subwayalarm.data.Predictor.Seg>()
         var plannedTotal = -1
         if (b != null && t != null) {
             plannedTotal = Math.round(b.totalSeconds(ov) / 60.0).toInt()
             val times = t.firstSeen.toMutableMap()
-            route?.stops?.lastIndex?.let { last -> times.putIfAbsent(last, SystemClock.elapsedRealtime()) }
+            // 마지막은 GPS로 확인된 때만 (시간 추정이면 계획을 그대로 되받아 적는 셈이라 제외)
+            if (finalReachedAt != null && estAlertAt[r0?.let { "leg${it.stops.lastIndex}" }] == null) r0?.stops?.lastIndex?.let { times.putIfAbsent(it, finalReachedAt!!) }
             b.items.forEachIndexed { i, item ->
                 if (item.kind != com.daitday.subwayalarm.data.TimeItem.Kind.RIDE) return@forEachIndexed
                 val s0 = times[item.start] ?: return@forEachIndexed
@@ -622,7 +648,7 @@ class TrackingService : Service() {
                 )
             }
         }
-        val actualTotal = Math.round((now - startedAt) / 60_000.0).toInt()
+        val actualTotal = departUsed?.let { Math.round((destArrival - it) / 60_000.0).toInt() } ?: -1
         log("이동 기록: 출발 지연 ${leaveDelay}분 · 목표 대비 ${arriveDelay}분 · 소요 계획 ${plannedTotal}분/실제 ${actualTotal}분 · 구간 ${segs.joinToString { "${it.label} ${it.planned}→${it.actual}" }}")
         com.daitday.subwayalarm.data.Predictor.record(
             this, tripFavId,
