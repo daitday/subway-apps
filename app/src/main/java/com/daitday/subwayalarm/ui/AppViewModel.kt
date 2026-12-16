@@ -1085,7 +1085,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 자동 추적이 앱 밖에서 '내 경로'를 바꿨으면 다시 읽음 (화면이 다시 보일 때) */
     private var seenPlanRev = prefs.planRev
+    /** 앱을 열 때 한 번: 근거 없는(측정 오류) 보정을 정리하고 알람을 다시 맞춤 */
+    private var prunedOnce = false
+    fun pruneCalibrations() {
+        if (prunedOnce) return
+        prunedOnce = true
+        val removed = favorites.flatMap { f -> com.daitday.subwayalarm.data.Calibrator.prune(getApplication(), f.id).map { "${f.title} $it" } }
+        if (removed.isNotEmpty()) {
+            aiTick++; rescheduleDeparture()
+            message = "🧹 측정 오류로 생긴 보정을 지웠어요: " + removed.joinToString(", ")
+        }
+    }
+
     fun syncFromPrefs() {
+        pruneCalibrations()
         // 🤖 도착 때 구간 시간이 보정됐을 수 있으니 항상 다시 읽음
         prefs.legMinutes().let { if (it != legMinutes) { legMinutes = it; aiTick++ } }
         if (prefs.planRev == seenPlanRev) return

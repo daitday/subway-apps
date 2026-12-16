@@ -341,7 +341,12 @@ class TrackingService : Service() {
                 com.daitday.subwayalarm.data.TimeItem.Kind.WAIT -> "⏳"
                 else -> "🚶"
             }
-            "$icon ${item.label} ${Math.round(sec / 60.0)}분"
+            // 근거: 기본 추정과 다르면 무엇으로 바뀐 값인지 (직접 입력 / 🤖 보정)
+            val def = Math.round(item.estimateSec / 60.0).toInt()
+            val basis = if (item.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE && legs()[item.key] != null && legs()[item.key] != def) {
+                if (prefs.legMinutes()[item.key] == legs()[item.key]) " (직접 입력, 기본 ${def}분)" else " (🤖 보정, 기본 ${def}분)"
+            } else ""
+            "$icon ${item.label} ${Math.round(sec / 60.0)}분$basis"
         }
         TrackingState.update {
             it.copy(

@@ -184,6 +184,7 @@ object Calibrator {
      */
     fun run(c: Context, favId: Long, base: Map<String, Int>, rideDefault: (String) -> Int?): List<Change> {
         if (!enabled(c) || favId < 0) return emptyList()
+        prune(c, favId)
         val trips = Predictor.trips(c, favId)
         val l = layers(c, favId)
         val changes = mutableListOf<Change>()
@@ -226,6 +227,33 @@ object Calibrator {
             saveLog(c, favId, log(c, favId) + changes)
         }
         return changes
+    }
+
+    /**
+     * 근거 없는 보정 정리: 지금 기준으로 그럴듯한 측정이 없는(측정 오류로 걸러진) 보정은 지움.
+     * 4.5.2 전에 잘못 잰 기록(환승 걷기·출구 시간 섞임)으로 생긴 보정이 남아 있으면 도착 예정이 부풀어서.
+     * @return 지운 보정 (구간 이름, 요일, 값)
+     */
+    fun prune(c: Context, favId: Long): List<String> {
+        val l = layers(c, favId)
+        if (l.isEmpty()) return emptyList()
+        val trips = Predictor.trips(c, favId)
+        val removed = mutableListOf<String>()
+        for ((scope, layer) in l) {
+            val scoped = if (scope == ALL) trips else trips.filter { it.dow == scope }
+            val good = scoped.flatMap { it.segs }.filter { plausible(it) }.groupingBy { it.key }.eachCount()
+            val need = if (scope == ALL) 1 else MIN_SAMPLES
+            layer.keys.filter { (good[it] ?: 0) < need }.forEach { k ->
+                val e = layer.remove(k) ?: return@forEach
+                val label = scoped.flatMap { it.segs }.lastOrNull { it.key == k }?.label ?: k
+                removed += "[${dowName(scope)}] $label ${e.to}→${e.from}분"
+            }
+        }
+        if (removed.isNotEmpty()) {
+            saveLayers(c, favId, l)
+            removed.forEach { AppLog.i(c, "보정", "경로 $favId 근거 없는 보정 해제: $it") }
+        }
+        return removed
     }
 
     /** 보정 되돌리기: 요일·전체 보정은 그 층에서 지우고, 예전 방식은 직접 입력값을 되돌림 */
