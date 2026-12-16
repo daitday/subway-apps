@@ -58,10 +58,20 @@ object AutoTrack {
         val am = context.getSystemService(AlarmManager::class.java)
         prefs.autoTrackCodes.forEach { id -> pending(context, id, PendingIntent.FLAG_NO_CREATE)?.let { am.cancel(it); it.cancel() } }
         val ids = mutableListOf<Long>()
+        val sp = context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE)
         for (raw in prefs.autoTrack) {
             if (!raw.enabled) continue
             val a = AlarmItem.withLearning(context, raw)
-            val at = nextStart(a)?.let { st -> st.minusMinutes(DepartureAlarm.earlyFor(context, prefs, a, st.toLocalDate()).toLong()) } ?: continue
+            val favId = raw.favoriteId ?: continue
+            fun startOf(now: LocalDateTime) = nextStart(a, now)?.let { st -> st.minusMinutes(DepartureAlarm.earlyFor(context, prefs, a, st.toLocalDate()).toLong()) }
+            var at = startOf(LocalDateTime.now()) ?: continue
+            // 이번 회차를 이미 처리(시작·건너뜀)했으면 다음 회차로.
+            // 예전엔 시작 시각이 지났어도 나설 시각 전이면 같은 회차를 '3초 뒤'로 다시 잡아서,
+            // 건너뜀 알림이 나설 시각까지 몇 초마다 반복됐음
+            if (sp.getString("autoFired_$favId", null) == at.toLocalDate().toString() + "@" + a.leaveMinute) {
+                at = startOf(at.plusMinutes(LEAD_MIN + 120L)) ?: continue
+            }
+            sp.edit().putString("autoPending_$favId", at.toLocalDate().toString() + "@" + a.leaveMinute).apply()
             val ms = maxOf(at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli(), System.currentTimeMillis() + 3_000)
             val pi = pending(context, raw.favoriteId ?: continue, PendingIntent.FLAG_UPDATE_CURRENT) ?: continue
             if (ReminderScheduler.canExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pi)
@@ -78,6 +88,10 @@ object AutoTrack {
         val item = prefs.autoTrack.firstOrNull { it.favoriteId == favId && it.enabled }
         val fav = prefs.favorites().firstOrNull { it.id == favId }
         com.daitday.subwayalarm.data.AppLog.i(context, "자동추적", "시각 도래: '${fav?.title}' 켜짐=${item != null} 추적중=${TrackingState.state.value.active}")
+        // 이 회차는 처리한 것으로 (다시 잡히지 않게)
+        context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).let { sp ->
+            sp.getString("autoPending_$favId", null)?.let { sp.edit().putString("autoFired_$favId", it).apply() }
+        }
         if (item != null && fav != null && fav.targetMinute != null) {
             val cur = TrackingState.state.value
             if (cur.active) {
