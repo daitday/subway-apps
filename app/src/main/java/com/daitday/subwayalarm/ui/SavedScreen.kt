@@ -65,11 +65,17 @@ fun SavedScreen(
     onBack: () -> Unit,
     onStart: (Favorite) -> Unit,
     onEdit: (Favorite) -> Unit,
+    /** 지금 내 경로를 새로 저장 (이름 입력 창) */
+    onSaveNew: () -> Unit = {},
 ) {
     var tab by rememberSaveable { mutableIntStateOf(if (vm.starredFavorites.isNotEmpty()) 0 else 1) }
     var confirmDelete by remember { mutableStateOf<Favorite?>(null) }
     var confirmClearRecent by remember { mutableStateOf(false) }
-    // 🗑 골라서 지우기
+    // 📁 경로 관리: 골라서 불러오기·덮어쓰기·삭제
+    var managing by remember { mutableStateOf(false) }
+    var mSel by remember { mutableStateOf(setOf<Long>()) }
+    var manageAsk by remember { mutableStateOf<String?>(null) }
+    // 🗑 골라서 지우기 (예전)
     var deleting by remember { mutableStateOf(false) }
     var delSel by remember { mutableStateOf(setOf<Long>()) }
     var confirmDeleteMany by remember { mutableStateOf(false) }
@@ -89,6 +95,7 @@ fun SavedScreen(
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
             Text("저장 목록", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = {
+                managing = false
                 selecting = !selecting
                 selected = vm.autoTrack.mapNotNull { it.favoriteId }.toSet()
                 autoError = null
@@ -116,6 +123,40 @@ fun SavedScreen(
             Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("🕘 최근") })
         }
 
+        // ---- 작은 관리 줄: [＋ 새 경로] [☑ 골라서 관리] / 고르는 중엔 [📂 불러오기] [💾 덮어쓰기] [🗑 삭제] [취소]
+        if (tab != 2 && !selecting) {
+            val one = vm.favorites.firstOrNull { it.id == mSel.singleOrNull() }
+            val on = !vm.tracking.value.active
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp).background(AppColors.Card.copy(alpha = 0.6f), RoundedCornerShape(14.dp)).padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                @Composable
+                fun Tool(text: String, enabled: Boolean, color: Color = AppColors.TextPrimary, onClick: () -> Unit) =
+                    TextButton(onClick = onClick, enabled = on && enabled, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+                        Text(text, fontSize = 13.sp, color = if (on && enabled) color else AppColors.Passed, maxLines = 1)
+                    }
+                if (!managing) {
+                    Tool("＋ 새 경로", true, AppColors.Accent) { vm.newRoute(); onBack() }
+                    Tool("💾 지금 경로 저장", (vm.draft ?: vm.plan).legs.isNotEmpty() && vm.favoriteForCurrent() == null) { onSaveNew() }
+                    Tool("☑ 골라서 관리", vm.favorites.isNotEmpty()) { managing = true; mSel = emptySet() }
+                } else {
+                    Tool("📂 불러오기", one != null) { one?.let { vm.applyFavorite(it); vm.message = "'${it.title}'을(를) 불러왔어요"; managing = false; mSel = emptySet(); onBack() } }
+                    Tool("💾 덮어쓰기", one != null && (vm.draft ?: vm.plan).legs.isNotEmpty()) { manageAsk = "save" }
+                    Tool("🗑 삭제" + if (mSel.size > 1) " ${mSel.size}" else "", mSel.isNotEmpty(), Color(0xFFFF8A80)) { manageAsk = "delete" }
+                    Tool("취소", true, AppColors.TextSecondary) { managing = false; mSel = emptySet() }
+                }
+            }
+            if (managing) Text(
+                when (mSel.size) {
+                    0 -> "경로를 눌러 고르세요 (여러 개 고르면 삭제만)"
+                    1 -> "'${one?.title}' · 📂 내 경로로 불러오기 / 💾 지금 내 경로로 덮어쓰기 / 🗑 삭제"
+                    else -> "${mSel.size}개 선택 · 🗑 삭제"
+                },
+                fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+            )
+        }
+
         when (tab) {
             0, 1 -> {
                 val list = (if (tab == 0) vm.starredFavorites else vm.favorites).sortedByDescending { it.savedAt }
@@ -130,9 +171,12 @@ fun SavedScreen(
                         SavedRow(
                             fav = fav,
                             auto = vm.autoTrackFor(fav.id),
-                            selecting = selecting,
-                            selected = fav.id in selected,
-                            onSelect = { selected = if (fav.id in selected) selected - fav.id else selected + fav.id; autoError = null },
+                            selecting = selecting || managing,
+                            selected = if (managing) fav.id in mSel else fav.id in selected,
+                            onSelect = {
+                                if (managing) mSel = if (fav.id in mSel) mSel - fav.id else mSel + fav.id
+                                else { selected = if (fav.id in selected) selected - fav.id else selected + fav.id; autoError = null }
+                            },
                             hasAlarm = vm.alarms.any { it.enabled && it.favoriteId == fav.id },
                             enabled = !vm.tracking.value.active,
                             onLoad = { vm.applyFavorite(fav); onBack() },
@@ -170,6 +214,35 @@ fun SavedScreen(
                     }
                 }
             }
+        }
+    }
+
+    when (manageAsk) {
+        "save" -> vm.favorites.firstOrNull { it.id == mSel.singleOrNull() }?.let { f ->
+            AlertDialog(
+                onDismissRequest = { manageAsk = null },
+                title = { Text("'${f.title}'에 덮어쓸까요?") },
+                text = { Text("지금 내 경로(${(vm.draft ?: vm.plan).summary()})로 '${f.title}'을(를) 바꿔요. 이름·알람·약속 시각은 그대로예요.") },
+                confirmButton = { TextButton(onClick = { vm.saveCurrentInto(f.id); mSel = emptySet(); managing = false; manageAsk = null }) { Text("덮어쓰기") } },
+                dismissButton = { TextButton(onClick = { manageAsk = null }) { Text("취소") } },
+            )
+        }
+        "delete" -> {
+            val names = vm.favorites.filter { it.id in mSel }.joinToString(", ") { "'${it.title}'" }
+            AlertDialog(
+                onDismissRequest = { manageAsk = null },
+                title = { Text("${mSel.size}개 경로를 삭제할까요?") },
+                text = { Text("$names\n\n저장 목록에서 지워지고, 이 경로를 쓰던 알람·자동 추적은 꺼져요. 학습 기록도 함께 지워져요.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val n = mSel.size
+                        mSel.forEach { vm.deleteFavoriteAndClear(it) }
+                        vm.message = "${n}개 경로를 삭제했어요"
+                        mSel = emptySet(); managing = false; manageAsk = null
+                    }) { Text("삭제", color = Color(0xFFFF8A80)) }
+                },
+                dismissButton = { TextButton(onClick = { manageAsk = null }) { Text("취소") } },
+            )
         }
     }
 

@@ -1,5 +1,8 @@
 package com.daitday.subwayalarm.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -109,6 +112,12 @@ fun MainScreen(
         )
     }
 
+    // ＋ 새 경로 만들기: 경로 지정과 저장하기만 (사용자 입장에서 단순하게)
+    if (vm.creatingRoute) {
+        NewRouteScreen(vm, onAddBus = onAddBus, onSave = { vm.commitNewRoute(); onSaveCurrent(false) })
+        return
+    }
+
     Column(
         Modifier
             .verticalScroll(rememberScrollState())
@@ -136,16 +145,8 @@ fun MainScreen(
             },
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            PillButton("경로 검색", Icons.Default.Search, Modifier.weight(1f)) { vm.startSubwaySearch() }
-            PillButton("저장 목록", Icons.Default.Bookmarks, Modifier.weight(1f), onClick = onShowSaved)
-        }
-
-        // 📁 저장 경로(저장 이력 순) + 바로 밑 작은 관리 줄: 새 경로·불러오기·저장·삭제
-        RouteListSection(
-            vm = vm, enabled = !tracking.active, onShowAll = onShowSaved,
-            onStart = onStartFavorite, onSaveNew = { onSaveCurrent(false) },
-        )
+        // 메인 버튼은 [바로 시작](현황판)과 [저장 목록]만. 경로 목록·관리는 저장 목록에서
+        PillButton("저장 목록", Icons.Default.Bookmarks, Modifier.fillMaxWidth(), onClick = onShowSaved)
 
         // ---- 내 경로 (구간 구성) ----
         Column(
@@ -801,8 +802,8 @@ private fun StatusBoard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    // 경로 저장은 '📁 저장 경로' 관리 줄의 💾 하나로. 여기선 편집 적용 / 시간 계획 저장만
-                    if (vm.draft != null || saved != null) OutlinedButton(
+                    // 경로 저장은 저장 목록에서. 여기선 편집 중일 때만 [✓ 편집 적용]
+                    if (vm.draft != null) OutlinedButton(
                         onClick = onSave,
                         enabled = vm.editingPlan.legs.isNotEmpty(),
                         modifier = Modifier.weight(1f).height(64.dp),
@@ -810,13 +811,13 @@ private fun StatusBoard(
                         border = BorderStroke(1.dp, AppColors.Accent),
                     ) {
                         Text(
-                            if (vm.draft != null) "✓ 편집 적용" else "⏰ 시간 저장",
+                            "✓ 편집 적용",
                             fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary, maxLines = 1,
                         )
                     }
                     Box(Modifier.weight(1.6f)) {
                         BigButton(
-                            if (myAuto != null) "지금 추적 시작" else "추적 시작", Icons.Default.PlayArrow, AppColors.Accent,
+                            "바로 시작", Icons.Default.PlayArrow, AppColors.Accent,
                             enabled = journey != null, onClick = onStartTracking,
                         )
                     }
@@ -827,5 +828,35 @@ private fun StatusBoard(
                 )
             }
         }
+    }
+}
+
+
+/** ＋ 새 경로 만들기: 집에서 목적지까지 구간을 순서대로 추가 → [저장하기] (이름 입력). 다른 건 숨김 */
+@Composable
+private fun NewRouteScreen(vm: AppViewModel, onAddBus: (insertIndex: Int, editLegId: Long?) -> Unit, onSave: () -> Unit) {
+    androidx.activity.compose.BackHandler { vm.cancelNewRoute() }
+    // 저장이 끝나면(내 경로가 저장 경로가 되면) 닫기
+    val saved = vm.favoriteForCurrent()
+    LaunchedEffect(saved?.id) { if (saved != null && vm.plan.legs.isNotEmpty()) { vm.finishNewRoute(); vm.screen = Screen.Saved } }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { vm.cancelNewRoute() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "취소") }
+            Text("＋ 새 경로 만들기", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        Text("① 집에서 목적지까지 타는 순서대로 추가하세요\n예) 🚶 걷기 → 🚌 버스 → 🚇 지하철 → 🚶 걷기", fontSize = 15.sp, color = AppColors.TextSecondary)
+        Column(
+            Modifier.fillMaxWidth().background(AppColors.Card, RoundedCornerShape(24.dp)).padding(14.dp),
+        ) { PlanLegList(vm, editable = true, onAddBus = onAddBus) }
+        Text("② 이름을 붙여 저장하면 저장 목록에 생기고, 거기서 [▶ 바로 시작]할 수 있어요", fontSize = 15.sp, color = AppColors.TextSecondary)
+        Button(
+            onClick = onSave, enabled = vm.editingPlan.legs.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(22.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
+        ) { Text("💾 저장하기", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        TextButton(onClick = { vm.cancelNewRoute() }, modifier = Modifier.fillMaxWidth()) { Text("취소", color = AppColors.TextSecondary) }
     }
 }

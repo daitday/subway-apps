@@ -269,6 +269,7 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
                     if (vm.applyFavorite(fav)) requestThen(PendingAction.START_TRACKING)
                 },
                 onEdit = { fav -> editingFavorite = fav to false },
+                onSaveNew = { editingFavorite = vm.newFavoriteForCurrent(false)?.let { it to true } },
             )
         }
         is Screen.Alarm -> {

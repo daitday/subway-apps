@@ -96,11 +96,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearPlan() { draft = null; updatePlan(emptyList()) }
 
-    /** ＋ 새 경로: 빈 경로로 시작 (저장 경로는 그대로) → 구간을 추가하고 💾 저장 */
+    /** ＋ 새 경로 만들기 화면 중인지 (경로 지정 + 저장하기만 보이는 단순 화면) */
+    var creatingRoute by mutableStateOf(false)
+        private set
+    private var beforeNew: Plan? = null
+
+    /** ＋ 새 경로: 빈 경로로 시작 (저장 경로는 그대로) → 구간을 추가하고 저장하기 */
     fun newRoute() {
+        beforeNew = plan
         draft = null; draftIsReverse = false; editingFavoriteId = null
         updatePlan(emptyList())
-        message = "새 경로예요 · 아래 [+ 걷기] [+ 버스] [+ 지하철]로 구간을 순서대로 추가하고 💾 저장하세요"
+        creatingRoute = true
+    }
+
+    /** 새 경로 만들기에서 [저장하기] 전에: 추가한 구간을 내 경로로 확정 */
+    fun commitNewRoute() { if (draft != null) applyDraft() }
+
+    /** 저장까지 끝났으면 새 경로 화면 닫기 */
+    fun finishNewRoute() { creatingRoute = false; beforeNew = null }
+
+    /** [취소]: 새 경로 만들기 전 경로로 되돌림 */
+    fun cancelNewRoute() {
+        draft = null
+        beforeNew?.let { updatePlan(it.legs) }
+        beforeNew = null
+        creatingRoute = false
     }
 
     /** 💾 고른 저장 경로에 지금 내 경로(편집본 포함)를 덮어쓰기 — 이름·알람·약속 시각은 그대로 */
