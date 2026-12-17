@@ -286,7 +286,9 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
         }
         Spacer(Modifier.width(16.dp))
         Text("지각노노", fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-        Box {
+        // 베타: 오른쪽 위 메뉴(알람·도움말·설정·라이선스·기록)는 숨김.
+        // 알람은 현황판의 '⏰' 줄, 기록·진단 로그는 '경로 생성 및 관리'에서 열어요.
+        if (MENU_ENABLED) Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.Menu, "메뉴", Modifier.size(30.dp)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("⏰ 알람") }, onClick = { menu = false; onShowAlarm() })
@@ -298,6 +300,9 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
         }
     }
 }
+
+/** 오른쪽 위 ☰ 메뉴 보이기 (베타에서는 끔) */
+private const val MENU_ENABLED = false
 
 @Composable
 private fun PillButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {

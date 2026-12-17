@@ -187,6 +187,10 @@ fun SavedScreen(
             )
         }
 
+        // 📜 베타: 문제가 있을 때 진단 로그 보내기 (메뉴를 숨겨서 여기로)
+        if (!selecting && !managing) TextButton(onClick = { vm.screen = Screen.Dev }, modifier = Modifier.padding(top = 2.dp)) {
+            Text("📜 기록·진단 로그 (문제가 있으면 여기서 공유)", fontSize = 12.sp, color = AppColors.TextSecondary)
+        }
         // 🛰 지금 자동 추적이 켜진 경로 (여기서 [🛰 자동 추적]으로 관리)
         if (!selecting && vm.autoTrack.isNotEmpty()) {
             val names = vm.autoTrack.mapNotNull { a -> vm.favorites.firstOrNull { it.id == a.favoriteId }?.title }
