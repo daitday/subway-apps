@@ -122,7 +122,7 @@ fun SavedScreen(
                 if (list.isEmpty()) {
                     EmptyText(
                         if (tab == 0) "즐겨찾기가 없어요.\n내 경로에서 ☆를 누르거나, 저장 탭에서 ☆를 눌러 추가하세요."
-                        else "저장한 경로가 없어요.\n내 경로에서 💾 저장을 눌러 지금 계획을 저장하세요.",
+                        else "저장한 경로가 없어요.\n메인 화면 '📁 저장 경로' 줄의 💾 새로 저장으로 저장하세요.",
                     )
                 }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 12.dp)) {

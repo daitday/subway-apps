@@ -174,15 +174,6 @@ fun MainScreen(
                 }
                 if (vm.plan.legs.isNotEmpty() && vm.draft == null) {
                     val saved = vm.favoriteForCurrent()
-                    // 💾 저장: 처음이면 저장, 이미 저장됐으면 이름·알림 편집
-                    IconButton(onClick = { if (saved != null) onEditFavorite(saved) else onSaveCurrent(false) }) {
-                        Icon(
-                            if (saved != null) Icons.Default.BookmarkAdded else Icons.Default.BookmarkBorder,
-                            contentDescription = if (saved != null) "저장됨 (편집)" else "경로 저장",
-                            tint = if (saved != null) AppColors.Accent else AppColors.Lavender,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
                     // ☆ 즐겨찾기: 저장된 경로면 바로 토글, 아니면 즐겨찾기로 저장
                     IconButton(onClick = { if (saved != null) vm.toggleStar(saved) else onSaveCurrent(true) }) {
                         Icon(
@@ -657,18 +648,16 @@ private fun SaveRow(
     onEditFavorite: (com.daitday.subwayalarm.data.Favorite) -> Unit,
 ) {
     val saved = vm.favoriteForCurrent()
+    // 저장 버튼은 위 '📁 저장 경로' 관리 줄의 💾 하나로 (여기선 상태만)
     if (saved == null) {
-        OutlinedButton(
-            onClick = { onSaveCurrent(false) }, modifier = Modifier.fillMaxWidth().height(48.dp),
-            border = BorderStroke(1.dp, AppColors.Accent), shape = RoundedCornerShape(16.dp),
-        ) { Text("💾 이 경로 저장", color = AppColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+        Text("📁 아직 저장 안 한 경로예요 · 위 '📁 저장 경로' 줄의 💾 저장으로 저장해요", fontSize = 13.sp, color = AppColors.TextSecondary)
     } else {
         Row(
             Modifier.fillMaxWidth().clickable { onEditFavorite(saved) }.padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("💾 '${saved.title}'(으)로 저장됨", fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
-            Text("이름 바꾸기", fontSize = 13.sp, color = AppColors.Accent)
+            Text("📁 '${saved.title}' 경로", fontSize = 13.sp, color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
+            Text("이름·알림 편집", fontSize = 13.sp, color = AppColors.Accent)
         }
     }
 }
@@ -812,7 +801,8 @@ private fun StatusBoard(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    OutlinedButton(
+                    // 경로 저장은 '📁 저장 경로' 관리 줄의 💾 하나로. 여기선 편집 적용 / 시간 계획 저장만
+                    if (vm.draft != null || saved != null) OutlinedButton(
                         onClick = onSave,
                         enabled = vm.editingPlan.legs.isNotEmpty(),
                         modifier = Modifier.weight(1f).height(64.dp),
@@ -820,7 +810,7 @@ private fun StatusBoard(
                         border = BorderStroke(1.dp, AppColors.Accent),
                     ) {
                         Text(
-                            when { vm.draft != null -> "✓ 적용·저장"; saved != null -> "💾 저장"; else -> "💾 경로 저장" },
+                            if (vm.draft != null) "✓ 편집 적용" else "⏰ 시간 저장",
                             fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary, maxLines = 1,
                         )
                     }

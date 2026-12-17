@@ -349,12 +349,12 @@ fun RouteListSection(
                 }
             Tool("＋ 새 경로", true) { sel = emptySet(); vm.newRoute() }
             Tool("📂 불러오기", one != null) { one?.let { vm.applyFavorite(it); vm.message = "'${it.title}'을(를) 불러왔어요" }; sel = emptySet() }
-            Tool("💾 저장", sel.size <= 1 && (vm.draft ?: vm.plan).legs.isNotEmpty()) { if (one != null) ask = "save" else onSaveNew() }
+            Tool(if (one != null) "💾 덮어쓰기" else "💾 새로 저장", sel.size <= 1 && (vm.draft ?: vm.plan).legs.isNotEmpty()) { if (one != null) ask = "save" else onSaveNew() }
             Tool("🗑 삭제" + if (sel.size > 1) " ${sel.size}" else "", sel.isNotEmpty(), Color(0xFFFF8A80)) { ask = "delete" }
         }
         Text(
             when {
-                sel.isEmpty() -> "경로를 눌러 고르면 불러오기·저장(덮어쓰기)·삭제를 할 수 있어요. 아무것도 안 고르고 💾 저장하면 지금 내 경로를 새로 저장해요."
+                sel.isEmpty() -> "💾 새로 저장 = 지금 내 경로를 이름 붙여 저장 · 경로를 눌러 고르면 불러오기·덮어쓰기·삭제"
                 sel.size == 1 -> "'${one?.title}' 선택됨 · 📂 불러오기 / 💾 지금 내 경로로 덮어쓰기 / 🗑 삭제"
                 else -> "${sel.size}개 선택됨 · 🗑 삭제만 할 수 있어요"
             },
