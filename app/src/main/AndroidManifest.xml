@@ -60,6 +60,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".tracking.MorningCoachReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".tracking.ActivityTransitionReceiver"
             android:exported="false" />
 

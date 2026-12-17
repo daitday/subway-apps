@@ -1146,6 +1146,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var voiceGuide by mutableStateOf(prefs.voiceGuide)
         private set
     fun changeVoiceGuide(on: Boolean) { voiceGuide = on; prefs.voiceGuide = on }
+    var morningCoach by mutableStateOf(com.daitday.subwayalarm.tracking.MorningCoach.enabled(app))
+        private set
+    fun changeMorningCoach(on: Boolean) { morningCoach = on; com.daitday.subwayalarm.tracking.MorningCoach.setEnabled(getApplication(), on) }
+    /** 🧴 아침 준비 코치 진행 상황 (현황판) */
+    fun coachLine(): String? { aiTick; return com.daitday.subwayalarm.tracking.MorningCoach.statusLine(getApplication()) }
     /** 탑승 기록이 바뀌면(테스트 기록 추가·삭제) 화면·알람 다시 계산 */
     fun onBoardLogChanged() { rescheduleDeparture() }
     val wakeSoundKey: String get() = prefs.wakeSound

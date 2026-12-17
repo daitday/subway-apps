@@ -319,6 +319,12 @@ object DepartureAlarm {
         if (alarmId != TEST_ALARM_ID) {
             Prefs(context).recordWake()
             Prefs(context).alarms.firstOrNull { it.id == alarmId }?.favoriteId?.let { com.daitday.subwayalarm.data.Habit.noteWoke(context, it, System.currentTimeMillis()) }
+            // 🧴 아침 준비 코치 시작 (나설 때까지 항목마다 안내)
+            val prefs = Prefs(context)
+            val leaveAt = context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).getLong("coachLeave_$alarmId", 0L)
+            prefs.alarms.firstOrNull { it.id == alarmId }?.let { a ->
+                if (leaveAt > System.currentTimeMillis()) MorningCoach.start(context, alarmId, leaveAt, prepFor(prefs, a))
+            }
         }
     }
 
@@ -358,6 +364,8 @@ object DepartureAlarm {
         if (alarmId == TEST_ALARM_ID) return
         val a = prefs.alarms.firstOrNull { it.id == alarmId }?.let { AlarmItem.withLearning(context, it) } ?: return
         if (stage == STAGE_RESCHEDULE) { finishRound(context, a); return }
+        // 🧴 아침 코치가 실제 진행에 맞춰 안내 중이면 시각표대로의 준비 단계 알림은 생략
+        if (stage >= STAGE_STEP_BASE && MorningCoach.active(context)) return
 
         val leaveZ = Instant.ofEpochMilli(leaveAt).atZone(ZoneId.systemDefault())
         val leave = leaveZ.toLocalTime()
@@ -383,6 +391,8 @@ object DepartureAlarm {
         val minsLeft = ((leaveAt - System.currentTimeMillis() + 30_000) / 60_000).toInt().coerceAtLeast(0)
         val habit = a.favoriteId?.let { com.daitday.subwayalarm.data.Habit.shiftMin(context, it) } ?: 0
         val habitNote = if (habit > 0) " · 평소 ${habit}분 늦게 나서서 미리 알려드려요" else ""
+        // 🧴 아침 코치가 '나설 시각'을 알 수 있게 (일어났어요를 누르면 시작)
+        if (stage == STAGE_WAKE) context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).edit().putLong("coachLeave_$alarmId", leaveAt).apply()
         if (stage == STAGE_WAKE && snoozeCount == 0) a.favoriteId?.let { com.daitday.subwayalarm.data.Habit.noteWakeAlarm(context, it, System.currentTimeMillis()) }
         // 다시 알림이면: 지금 일어나도 계획이 다 들어가는지, 무엇을 줄이거나 못 하는지
         val over = if (stage == STAGE_WAKE && snoozeCount > 0) Oversleep.forAlarm(context, alarmId, leaveAt, 0) else null

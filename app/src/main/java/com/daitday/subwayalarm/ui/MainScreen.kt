@@ -804,6 +804,7 @@ private fun StatusBoard(
                         fontSize = 13.sp, color = AppColors.TextSecondary,
                     )
                 }
+                vm.coachLine()?.let { Text(it, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF7FD6E8)) }
                 vm.aiSummary()?.let { Text(it, fontSize = 13.sp, color = AppColors.Lavender) }
                 vm.guards().takeIf { it.isNotEmpty() }?.let { g ->
                     Text("🛡 조건 ${g.size}개 · 그날 해당하는 만큼 일찍 나서요 (최대 +${g.sumOf { it.minutes }.coerceAtMost(20)}분)", fontSize = 13.sp, color = Color(0xFFFFC947))

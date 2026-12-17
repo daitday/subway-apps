@@ -218,6 +218,7 @@ class TrackingService : Service() {
         if (!autoStarted) prefs.recordLeave()
         Voice.warmUp(this)
         setupSchedule(b, overrides, waits)
+        MorningCoach.stop(this, "추적 시작 (출발)")
         firedAlerts.clear()
         estAlertAt.clear()
         finalReachedAt = null

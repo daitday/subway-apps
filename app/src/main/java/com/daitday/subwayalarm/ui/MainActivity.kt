@@ -385,6 +385,13 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                     }
                     Switch(checked = vm.voiceGuide, onCheckedChange = { vm.changeVoiceGuide(it) })
                 }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("🧴 아침 준비 코치", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("기상 알람을 끄면 준비 항목마다 '씻기 끝났죠? 다음은…', '머리 말릴 시간은 없어요'처럼 나설 때까지 안내해요", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    }
+                    Switch(checked = vm.morningCoach, onCheckedChange = { vm.changeMorningCoach(it) })
+                }
                 Text(
                     "환승 안내와 GPS가 약할 때 시간 추정은 자동이에요. 소리는 메인 화면 🔊 버튼으로 켜고 꺼요 (끄면 음성 없이 진동만).",
                     fontSize = 12.sp, color = AppColors.TextSecondary,
