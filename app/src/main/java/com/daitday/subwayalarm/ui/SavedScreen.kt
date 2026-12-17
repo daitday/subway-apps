@@ -89,36 +89,11 @@ fun SavedScreen(
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
             Text("저장 목록", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = {
-                deleting = false
                 selecting = !selecting
                 selected = vm.autoTrack.mapNotNull { it.favoriteId }.toSet()
                 autoError = null
                 if (selecting && tab == 2) tab = 1
             }) { Text(if (selecting) "닫기" else "🛰 자동 추적", color = AppColors.Accent, fontWeight = FontWeight.Bold) }
-        }
-        // ＋ 새 경로 만들기 / 🗑 골라서 삭제
-        if (!selecting && !deleting) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
-            Button(
-                onClick = { vm.newRoute(); onBack() }, modifier = Modifier.weight(1f).height(48.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
-            ) { Text("＋ 새 경로 만들기", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
-            OutlinedButton(
-                onClick = { deleting = true; delSel = emptySet(); if (tab == 2) tab = 1 },
-                enabled = vm.favorites.isNotEmpty() && !vm.tracking.value.active, modifier = Modifier.weight(1f).height(48.dp),
-            ) { Text("🗑 골라서 삭제", fontSize = 15.sp, color = Color(0xFFFF8A80)) }
-        }
-        if (deleting) Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp).background(Color(0xFF3A2326), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("지울 경로를 눌러 고르세요 · ${delSel.size}개", fontSize = 14.sp, modifier = Modifier.weight(1f))
-            TextButton(onClick = { delSel = if (delSel.size == vm.favorites.size) emptySet() else vm.favorites.map { it.id }.toSet() }) {
-                Text(if (delSel.size == vm.favorites.size) "모두 해제" else "모두", fontSize = 13.sp)
-            }
-            TextButton(onClick = { deleting = false; delSel = emptySet() }) { Text("취소", fontSize = 13.sp) }
-            TextButton(onClick = { confirmDeleteMany = true }, enabled = delSel.isNotEmpty()) {
-                Text("🗑 삭제", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (delSel.isNotEmpty()) Color(0xFFFF8A80) else AppColors.Passed)
-            }
         }
         if (selecting) AutoTrackPanel(
             count = selected.size,
@@ -155,12 +130,9 @@ fun SavedScreen(
                         SavedRow(
                             fav = fav,
                             auto = vm.autoTrackFor(fav.id),
-                            selecting = selecting || deleting,
-                            selected = if (deleting) fav.id in delSel else fav.id in selected,
-                            onSelect = {
-                                if (deleting) delSel = if (fav.id in delSel) delSel - fav.id else delSel + fav.id
-                                else { selected = if (fav.id in selected) selected - fav.id else selected + fav.id; autoError = null }
-                            },
+                            selecting = selecting,
+                            selected = fav.id in selected,
+                            onSelect = { selected = if (fav.id in selected) selected - fav.id else selected + fav.id; autoError = null },
                             hasAlarm = vm.alarms.any { it.enabled && it.favoriteId == fav.id },
                             enabled = !vm.tracking.value.active,
                             onLoad = { vm.applyFavorite(fav); onBack() },
@@ -346,11 +318,6 @@ private fun SavedRow(
                 Icon(Icons.Default.Edit, null, Modifier.size(16.dp), tint = AppColors.TextSecondary)
                 Spacer(Modifier.width(4.dp))
                 Text("이름", fontSize = 13.sp, color = AppColors.TextSecondary)
-            }
-            TextButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, null, Modifier.size(16.dp), tint = Color(0xFFFF8A80))
-                Spacer(Modifier.width(4.dp))
-                Text("삭제", fontSize = 13.sp, color = Color(0xFFFF8A80))
             }
         }
     }

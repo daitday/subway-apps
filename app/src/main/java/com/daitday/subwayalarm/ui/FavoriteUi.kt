@@ -277,3 +277,117 @@ private fun ChoiceRow(selected: Boolean, title: String, detail: String, onClick:
         }
     }
 }
+
+/**
+ * 📁 저장 경로 목록 (저장 이력 순) + 바로 아래 작은 관리 줄 [＋ 새 경로] [📂 불러오기] [💾 저장] [🗑 삭제].
+ * 목록에서 눌러 고르고(여러 개 가능) 관리 줄로 처리해요. 경로마다 따로 붙은 삭제 버튼 대신 한곳에서 관리.
+ */
+@Composable
+fun RouteListSection(
+    vm: AppViewModel,
+    enabled: Boolean,
+    onShowAll: () -> Unit,
+    onStart: (Favorite) -> Unit,
+    onSaveNew: () -> Unit,
+) {
+    val list = vm.favorites.sortedByDescending { it.savedAt }
+    var sel by remember { mutableStateOf(setOf<Long>()) }
+    // 목록에서 사라진 건 선택에서도 빼기
+    sel = sel.filter { id -> list.any { it.id == id } }.toSet()
+    var ask by remember { mutableStateOf<String?>(null) }   // "save" | "delete"
+    val current = vm.favoriteForCurrent()
+    val one = list.firstOrNull { it.id == sel.singleOrNull() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("📁 저장 경로 · 저장 이력 순", color = AppColors.TextSecondary, fontSize = 15.sp, modifier = Modifier.padding(start = 4.dp).weight(1f))
+            if (list.size > 6) TextButton(onClick = onShowAll) { Text("모두 보기", fontSize = 13.sp) }
+        }
+        if (list.isEmpty()) Text(
+            "저장한 경로가 없어요. 아래 [＋ 새 경로]로 만들어 보세요.",
+            color = AppColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp),
+        )
+        list.take(6).forEach { fav ->
+            val picked = fav.id in sel
+            val isCurrent = current?.id == fav.id
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(if (picked) AppColors.Button else AppColors.Card, RoundedCornerShape(18.dp))
+                    .clickable(enabled = enabled) { sel = if (picked) sel - fav.id else sel + fav.id }
+                    .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Checkbox(checked = picked, onCheckedChange = { sel = if (picked) sel - fav.id else sel + fav.id }, enabled = enabled)
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (fav.starred) Icon(Icons.Default.Star, null, tint = Color(0xFFFFC947), modifier = Modifier.size(16.dp).padding(end = 2.dp))
+                        Text(fav.title, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (isCurrent) Text("  · 내 경로", fontSize = 12.sp, color = AppColors.Accent)
+                    }
+                    val t = java.time.Instant.ofEpochMilli(fav.savedAt).atZone(java.time.ZoneId.systemDefault())
+                    Text(
+                        "저장 ${t.monthValue}/${t.dayOfMonth} %02d:%02d".format(t.hour, t.minute) + " · " + fav.summary,
+                        color = AppColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                FilledIconButton(
+                    onClick = { onStart(fav) }, enabled = enabled, modifier = Modifier.size(38.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = AppColors.Accent),
+                ) { Icon(Icons.Default.PlayArrow, "바로 추적 시작", tint = Color.White, modifier = Modifier.size(20.dp)) }
+            }
+        }
+        // ---- 작은 관리 줄 ----
+        Row(
+            Modifier.fillMaxWidth().background(AppColors.Card.copy(alpha = 0.6f), RoundedCornerShape(14.dp)).padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+        ) {
+            @Composable
+            fun Tool(text: String, on: Boolean, color: Color = AppColors.TextPrimary, onClick: () -> Unit) =
+                TextButton(onClick = onClick, enabled = enabled && on, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+                    Text(text, fontSize = 13.sp, color = if (enabled && on) color else AppColors.Passed, maxLines = 1)
+                }
+            Tool("＋ 새 경로", true) { sel = emptySet(); vm.newRoute() }
+            Tool("📂 불러오기", one != null) { one?.let { vm.applyFavorite(it); vm.message = "'${it.title}'을(를) 불러왔어요" }; sel = emptySet() }
+            Tool("💾 저장", sel.size <= 1 && (vm.draft ?: vm.plan).legs.isNotEmpty()) { if (one != null) ask = "save" else onSaveNew() }
+            Tool("🗑 삭제" + if (sel.size > 1) " ${sel.size}" else "", sel.isNotEmpty(), Color(0xFFFF8A80)) { ask = "delete" }
+        }
+        Text(
+            when {
+                sel.isEmpty() -> "경로를 눌러 고르면 불러오기·저장(덮어쓰기)·삭제를 할 수 있어요. 아무것도 안 고르고 💾 저장하면 지금 내 경로를 새로 저장해요."
+                sel.size == 1 -> "'${one?.title}' 선택됨 · 📂 불러오기 / 💾 지금 내 경로로 덮어쓰기 / 🗑 삭제"
+                else -> "${sel.size}개 선택됨 · 🗑 삭제만 할 수 있어요"
+            },
+            fontSize = 11.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(start = 6.dp),
+        )
+    }
+
+    when (ask) {
+        "save" -> one?.let { f ->
+            AlertDialog(
+                onDismissRequest = { ask = null },
+                title = { Text("'${f.title}'에 저장할까요?") },
+                text = { Text("지금 내 경로(${(vm.draft ?: vm.plan).summary()})로 '${f.title}'을(를) 덮어써요. 이름·알람·약속 시각은 그대로예요.") },
+                confirmButton = { TextButton(onClick = { vm.saveCurrentInto(f.id); sel = emptySet(); ask = null }) { Text("덮어쓰기") } },
+                dismissButton = { TextButton(onClick = { ask = null }) { Text("취소") } },
+            )
+        }
+        "delete" -> {
+            val names = list.filter { it.id in sel }.joinToString(", ") { "'${it.title}'" }
+            AlertDialog(
+                onDismissRequest = { ask = null },
+                title = { Text("${sel.size}개 경로를 삭제할까요?") },
+                text = { Text("$names\n\n저장 목록에서 지워지고, 이 경로를 쓰던 알람·자동 추적은 꺼져요. 학습 기록도 함께 지워져요.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val n = sel.size
+                        sel.forEach { vm.deleteFavoriteAndClear(it) }
+                        vm.message = "${n}개 경로를 삭제했어요"
+                        sel = emptySet(); ask = null
+                    }) { Text("삭제", color = Color(0xFFFF8A80)) }
+                },
+                dismissButton = { TextButton(onClick = { ask = null }) { Text("취소") } },
+            )
+        }
+    }
+}

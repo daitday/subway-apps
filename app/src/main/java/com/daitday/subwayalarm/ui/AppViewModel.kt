@@ -103,6 +103,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         message = "새 경로예요 · 아래 [+ 걷기] [+ 버스] [+ 지하철]로 구간을 순서대로 추가하고 💾 저장하세요"
     }
 
+    /** 💾 고른 저장 경로에 지금 내 경로(편집본 포함)를 덮어쓰기 — 이름·알람·약속 시각은 그대로 */
+    fun saveCurrentInto(id: Long) {
+        val p = draft ?: plan
+        val f = favorites.firstOrNull { it.id == id } ?: return
+        saveFavorite(f.copy(plan = p, savedAt = System.currentTimeMillis()))
+        draft = null; draftIsReverse = false
+        updatePlan(p.legs)
+        message = "'${f.title}'에 지금 내 경로를 저장했어요"
+    }
+
     /** 🗑 저장 경로 삭제 + 학습 기록 정리 + 내 경로 비우기 */
     fun deleteFavoriteAndClear(id: Long) {
         val title = favorites.firstOrNull { it.id == id }?.title

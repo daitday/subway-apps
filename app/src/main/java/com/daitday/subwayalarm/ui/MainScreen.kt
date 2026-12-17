@@ -141,13 +141,10 @@ fun MainScreen(
             PillButton("저장 목록", Icons.Default.Bookmarks, Modifier.weight(1f), onClick = onShowSaved)
         }
 
-        FavoritesSection(
-            favorites = vm.starredFavorites,
-            onShowAll = onShowSaved,
-            enabled = !tracking.active,
-            onLoad = { vm.applyFavorite(it) },
-            onStart = onStartFavorite,
-            onEdit = { onEditFavorite(it) },
+        // 📁 저장 경로(저장 이력 순) + 바로 밑 작은 관리 줄: 새 경로·불러오기·저장·삭제
+        RouteListSection(
+            vm = vm, enabled = !tracking.active, onShowAll = onShowSaved,
+            onStart = onStartFavorite, onSaveNew = { onSaveCurrent(false) },
         )
 
         // ---- 내 경로 (구간 구성) ----
@@ -206,24 +203,6 @@ fun MainScreen(
                 IconButton(onClick = vm::reversePlan, enabled = !isActive && vm.editingPlan.legs.isNotEmpty()) {
                     Icon(Icons.Default.SwapVert, "방향 뒤집기(퇴근길)", tint = AppColors.Lavender, modifier = Modifier.size(26.dp))
                 }
-            }
-            // ＋ 새 경로 / 🗑 이 저장 경로 삭제
-            if (!isActive) {
-                var askDelete by remember { mutableStateOf(false) }
-                val savedNow = vm.favoriteForCurrent()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.newRoute() }, modifier = Modifier.weight(1f)) { Text("＋ 새 경로 만들기", fontSize = 14.sp) }
-                    if (savedNow != null) OutlinedButton(onClick = { askDelete = true }, modifier = Modifier.weight(1f)) {
-                        Text("🗑 '${savedNow.title}' 삭제", fontSize = 14.sp, color = Color(0xFFFF8A80), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (askDelete && savedNow != null) AlertDialog(
-                    onDismissRequest = { askDelete = false },
-                    title = { Text("'${savedNow.title}' 경로를 삭제할까요?") },
-                    text = { Text("저장 목록에서 지워지고, 이 경로를 쓰던 알람·자동 추적은 꺼져요. 학습 기록도 함께 지워져요.") },
-                    confirmButton = { TextButton(onClick = { vm.deleteFavoriteAndClear(savedNow.id); askDelete = false }) { Text("삭제", color = Color(0xFFFF8A80)) } },
-                    dismissButton = { TextButton(onClick = { askDelete = false }) { Text("취소") } },
-                )
             }
 
             // 저장 목록의 [✏️ 경로 편집]으로 불러온 경우
