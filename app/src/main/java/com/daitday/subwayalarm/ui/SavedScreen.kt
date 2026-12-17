@@ -1,6 +1,7 @@
 package com.daitday.subwayalarm.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -65,6 +69,10 @@ fun SavedScreen(
     var tab by rememberSaveable { mutableIntStateOf(if (vm.starredFavorites.isNotEmpty()) 0 else 1) }
     var confirmDelete by remember { mutableStateOf<Favorite?>(null) }
     var confirmClearRecent by remember { mutableStateOf(false) }
+    // 🗑 골라서 지우기
+    var deleting by remember { mutableStateOf(false) }
+    var delSel by remember { mutableStateOf(setOf<Long>()) }
+    var confirmDeleteMany by remember { mutableStateOf(false) }
     // 🛰 자동 추적 고르기
     var selecting by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<Long>()) }
@@ -80,13 +88,37 @@ fun SavedScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
             Text("저장 목록", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { vm.newRoute(); onBack() }) { Text("＋ 새 경로", fontSize = 15.sp) }
             TextButton(onClick = {
+                deleting = false
                 selecting = !selecting
                 selected = vm.autoTrack.mapNotNull { it.favoriteId }.toSet()
                 autoError = null
                 if (selecting && tab == 2) tab = 1
             }) { Text(if (selecting) "닫기" else "🛰 자동 추적", color = AppColors.Accent, fontWeight = FontWeight.Bold) }
+        }
+        // ＋ 새 경로 만들기 / 🗑 골라서 삭제
+        if (!selecting && !deleting) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+            Button(
+                onClick = { vm.newRoute(); onBack() }, modifier = Modifier.weight(1f).height(48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent, contentColor = Color.White),
+            ) { Text("＋ 새 경로 만들기", fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+            OutlinedButton(
+                onClick = { deleting = true; delSel = emptySet(); if (tab == 2) tab = 1 },
+                enabled = vm.favorites.isNotEmpty() && !vm.tracking.value.active, modifier = Modifier.weight(1f).height(48.dp),
+            ) { Text("🗑 골라서 삭제", fontSize = 15.sp, color = Color(0xFFFF8A80)) }
+        }
+        if (deleting) Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp).background(Color(0xFF3A2326), RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("지울 경로를 눌러 고르세요 · ${delSel.size}개", fontSize = 14.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = { delSel = if (delSel.size == vm.favorites.size) emptySet() else vm.favorites.map { it.id }.toSet() }) {
+                Text(if (delSel.size == vm.favorites.size) "모두 해제" else "모두", fontSize = 13.sp)
+            }
+            TextButton(onClick = { deleting = false; delSel = emptySet() }) { Text("취소", fontSize = 13.sp) }
+            TextButton(onClick = { confirmDeleteMany = true }, enabled = delSel.isNotEmpty()) {
+                Text("🗑 삭제", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (delSel.isNotEmpty()) Color(0xFFFF8A80) else AppColors.Passed)
+            }
         }
         if (selecting) AutoTrackPanel(
             count = selected.size,
@@ -123,9 +155,12 @@ fun SavedScreen(
                         SavedRow(
                             fav = fav,
                             auto = vm.autoTrackFor(fav.id),
-                            selecting = selecting,
-                            selected = fav.id in selected,
-                            onSelect = { selected = if (fav.id in selected) selected - fav.id else selected + fav.id; autoError = null },
+                            selecting = selecting || deleting,
+                            selected = if (deleting) fav.id in delSel else fav.id in selected,
+                            onSelect = {
+                                if (deleting) delSel = if (fav.id in delSel) delSel - fav.id else delSel + fav.id
+                                else { selected = if (fav.id in selected) selected - fav.id else selected + fav.id; autoError = null }
+                            },
                             hasAlarm = vm.alarms.any { it.enabled && it.favoriteId == fav.id },
                             enabled = !vm.tracking.value.active,
                             onLoad = { vm.applyFavorite(fav); onBack() },
@@ -164,6 +199,23 @@ fun SavedScreen(
                 }
             }
         }
+    }
+
+    if (confirmDeleteMany) {
+        val names = vm.favorites.filter { it.id in delSel }.joinToString(", ") { "'${it.title}'" }
+        AlertDialog(
+            onDismissRequest = { confirmDeleteMany = false },
+            title = { Text("${delSel.size}개 경로를 삭제할까요?") },
+            text = { Text("$names\n\n저장 목록에서 지워지고, 이 경로들을 쓰던 알람·자동 추적은 꺼져요. 학습 기록도 함께 지워져요.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    delSel.forEach { vm.deleteFavoriteAndClear(it) }
+                    vm.message = "${delSel.size}개 경로를 삭제했어요"
+                    delSel = emptySet(); deleting = false; confirmDeleteMany = false
+                }) { Text("삭제", color = Color(0xFFFF8A80)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteMany = false }) { Text("취소") } },
+        )
     }
 
     confirmDelete?.let { fav ->
