@@ -80,6 +80,7 @@ fun SavedScreen(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
             Text("저장 목록", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { vm.newRoute(); onBack() }) { Text("＋ 새 경로", fontSize = 15.sp) }
             TextButton(onClick = {
                 selecting = !selecting
                 selected = vm.autoTrack.mapNotNull { it.favoriteId }.toSet()
@@ -171,7 +172,7 @@ fun SavedScreen(
             title = { Text("삭제할까요?") },
             text = { Text("'${fav.title}'을(를) 목록에서 지워요. 이 경로의 매일 알림도 함께 꺼져요.") },
             confirmButton = {
-                TextButton(onClick = { vm.deleteFavorite(fav.id); confirmDelete = null }) { Text("삭제", color = Color(0xFFFF8A80)) }
+                TextButton(onClick = { vm.deleteFavoriteAndClear(fav.id); confirmDelete = null }) { Text("삭제", color = Color(0xFFFF8A80)) }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("취소") } },
         )

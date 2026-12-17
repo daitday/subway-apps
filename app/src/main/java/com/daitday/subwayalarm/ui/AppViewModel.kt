@@ -96,6 +96,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearPlan() { draft = null; updatePlan(emptyList()) }
 
+    /** ＋ 새 경로: 빈 경로로 시작 (저장 경로는 그대로) → 구간을 추가하고 💾 저장 */
+    fun newRoute() {
+        draft = null; draftIsReverse = false; editingFavoriteId = null
+        updatePlan(emptyList())
+        message = "새 경로예요 · 아래 [+ 걷기] [+ 버스] [+ 지하철]로 구간을 순서대로 추가하고 💾 저장하세요"
+    }
+
+    /** 🗑 저장 경로 삭제 + 학습 기록 정리 + 내 경로 비우기 */
+    fun deleteFavoriteAndClear(id: Long) {
+        val title = favorites.firstOrNull { it.id == id }?.title
+        val wasCurrent = favoriteForCurrent()?.id == id
+        com.daitday.subwayalarm.data.Guard.clear(getApplication(), id)
+        com.daitday.subwayalarm.data.Habit.clear(getApplication(), id)
+        com.daitday.subwayalarm.data.Predictor.clear(getApplication(), id)
+        com.daitday.subwayalarm.data.Calibrator.clear(getApplication(), id)
+        deleteFavorite(id)
+        if (wasCurrent) { draft = null; editingFavoriteId = null; updatePlan(emptyList()) }
+        if (message == null) message = "'$title' 경로를 삭제했어요"
+    }
+
     /** 구간 편집은 편집본(draft)에만 반영 */
     private fun editLegs(legs: List<PlanLeg>) {
         val p = Plan(legs)

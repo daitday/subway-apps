@@ -27,6 +27,9 @@ jobs:
         run: |
           V=$(grep '^VERSION_NAME=' version.properties | cut -d= -f2 | tr -d '[:space:]')
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          # CHANNEL=beta 면 '베타' 사전 릴리스로 올립니다
+          C=$(grep '^CHANNEL=' version.properties | cut -d= -f2 | tr -d '[:space:]')
+          if [ "$C" = "beta" ]; then echo "beta=true" >> "$GITHUB_OUTPUT"; echo "label= 베타" >> "$GITHUB_OUTPUT"; else echo "beta=false" >> "$GITHUB_OUTPUT"; echo "label=" >> "$GITHUB_OUTPUT"; fi
           if git ls-remote --exit-code --tags origin "refs/tags/v$V" >/dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
@@ -55,7 +58,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          name: 지각노노 v${{ steps.ver.outputs.version }}
-          make_latest: true
+          name: 지각노노 v${{ steps.ver.outputs.version }}${{ steps.ver.outputs.label }}
+          prerelease: ${{ steps.ver.outputs.beta == 'true' }}
+          make_latest: ${{ steps.ver.outputs.beta != 'true' }}
           body_path: CHANGELOG-latest.md
           files: subway-alarm-v${{ steps.ver.outputs.version }}.apk
