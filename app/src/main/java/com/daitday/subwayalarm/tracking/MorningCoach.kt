@@ -21,7 +21,10 @@ import java.time.ZoneId
  * 🗣 아침 준비 코치: 기상 알람을 끈 뒤 나설 때까지, 준비 항목(씻기·머리·식사…)마다 지금 상황을 말로 알려줘요.
  *
  *  - 일어나면: "좋은 아침이에요. 8시에 나서야 해요. 먼저 씻기 20분, 7시 22분까지요."
- *  - 항목 시간이 끝날 때마다: "씻기 끝났죠? 다음은 머리 말리기 10분, 7시 32분까지. 나설 때까지 28분."
+ *  - 누를 필요 없음(씻는 중엔 못 누르니까): 시간대로 알아서 진행하고, 아직 하는 중인 경우까지 미리 말해 줌
+ *  - 긴 항목은 중간에: "씻기 10분 남았어요. 7시 22분까지 마쳐요."
+ *  - 항목 시간이 끝날 때마다: "씻기 마칠 시간이에요. 다 했으면 다음은 머리 말리기 10분, 7시 32분까지요.
+ *    아직 씻기 중이면 3분 안에 끝내요. 그러면 머리 말리기는 7분만 해요."
  *    알림의 [⏳ 아직 씻는 중]을 누르면 그 항목을 이어 가고, 남은 시간에 맞춰 뒤 항목을 줄이거나 빼요:
  *    "괜찮아요, 3분 더 씻어요. 대신 머리 말릴 시간은 없어요. 씻고 바로 나가야 해요."
  *  - 여유가 있으면 "여유 6분 있어요, 천천히 하셔도 돼요", 모자라면 무엇을 빼야 하는지 콕 집어서.
@@ -45,7 +48,11 @@ object MorningCoach {
     fun setEnabled(c: Context, on: Boolean) { sp(c).edit().putBoolean("morningCoach", on).apply(); if (!on) stop(c, "설정에서 끔") }
 
     private data class Item(val emoji: String, val label: String, val minutes: Int)
-    private data class Session(val alarmId: Long, val leaveAt: Long, val items: List<Item>, val idx: Int, val itemStart: Long, val extra: Int)
+    /** [halfAt] = 긴 항목의 중간 안내 시각(0 = 없음), [endAt] = 이번 항목을 마칠 시각 */
+    private data class Session(
+        val alarmId: Long, val leaveAt: Long, val items: List<Item>, val idx: Int, val itemStart: Long, val extra: Int,
+        val halfAt: Long = 0L, val endAt: Long = 0L,
+    )
 
     private fun load(c: Context): Session? = runCatching {
         val o = JSONObject(sp(c).getString("coach", null) ?: return null)
@@ -53,7 +60,7 @@ object MorningCoach {
         Session(
             o.getLong("a"), o.getLong("leave"),
             (0 until arr.length()).map { arr.getJSONObject(it).let { j -> Item(j.optString("e"), j.optString("l"), j.optInt("m")) } },
-            o.getInt("i"), o.getLong("s"), o.optInt("x"),
+            o.getInt("i"), o.getLong("s"), o.optInt("x"), o.optLong("h"), o.optLong("e"),
         )
     }.getOrNull()
 
@@ -62,7 +69,7 @@ object MorningCoach {
         val arr = JSONArray().apply { s.items.forEach { put(JSONObject().put("e", it.emoji).put("l", it.label).put("m", it.minutes)) } }
         sp(c).edit().putString(
             "coach",
-            JSONObject().put("a", s.alarmId).put("leave", s.leaveAt).put("items", arr).put("i", s.idx).put("s", s.itemStart).put("x", s.extra).toString(),
+            JSONObject().put("a", s.alarmId).put("leave", s.leaveAt).put("items", arr).put("i", s.idx).put("s", s.itemStart).put("x", s.extra).put("h", s.halfAt).put("e", s.endAt).toString(),
         ).apply()
     }
 
@@ -104,7 +111,7 @@ object MorningCoach {
             }
         }
         announce(c, s, "🗣 ${first.emoji} ${first.label}부터 · ${clock(leaveAt)}에 나서기", msg)
-        scheduleTick(c, now + p[0].coerceAtLeast(1) * 60_000L)
+        planItemTicks(c, s, now, p[0])
     }
 
     /** 각 항목에 쓸 분 (지금부터 나설 시각까지 들어가게 줄이거나 뺌). [s.idx] 항목은 이미 지난 시간을 빼고 남은 분 */
@@ -162,10 +169,33 @@ object MorningCoach {
     }
 
     /** 항목 시간이 끝났을 때 (또는 '아직'의 연장이 끝났을 때) */
+    /**
+     * 이번 항목 안내 예약: 12분 넘는 항목은 중간에 '○분 남았어요'를 한 번, 끝날 때 다음 안내.
+     * (씻는 중엔 아무것도 누를 수 없으니, 누르지 않아도 시간대로 알아서 진행)
+     */
+    private fun planItemTicks(c: Context, s: Session, now: Long, minutes: Int) {
+        val m = minutes.coerceAtLeast(1)
+        val end = now + m * 60_000L
+        val half = if (m >= 12) now + (m / 2) * 60_000L else 0L
+        save(c, s.copy(halfAt = half, endAt = end))
+        scheduleTick(c, if (half > 0) half else end)
+    }
+
     fun onTick(c: Context) {
-        val s0 = load(c) ?: return
+        val s00 = load(c) ?: return
         val now = System.currentTimeMillis()
-        if (now >= s0.leaveAt - 60_000) { stop(c, "나설 시각"); return }
+        if (now >= s00.leaveAt - 60_000) { stop(c, "나설 시각"); return }
+        // 중간 안내: '씻기 10분 남았어요, 7시 22분까지'
+        if (s00.halfAt > 0 && now < s00.endAt - 60_000) {
+            val cur = s00.items[s00.idx]
+            val rem = minsUntil(now, s00.endAt).coerceAtLeast(1)
+            save(c, s00.copy(halfAt = 0L))
+            AppLog.i(c, "코치", "중간: ${cur.label} ${rem}분 남음")
+            announce(c, s00, "🗣 ${cur.emoji} ${cur.label} ${rem}분 남았어요 · ${clock(s00.endAt)}까지", "${cur.label} ${rem}분 남았어요. ${speakClock(s00.endAt)}까지 마쳐요.")
+            scheduleTick(c, s00.endAt)
+            return
+        }
+        val s0 = s00.copy(halfAt = 0L)
         val done = s0.items[s0.idx]
         // 시간이 끝났으니 다음으로 넘어간다고 보고 안내 (아니면 [아직]으로 되돌리기)
         val s = s0.copy(idx = s0.idx + 1, itemStart = now, extra = 0)
@@ -176,7 +206,7 @@ object MorningCoach {
             AppLog.i(c, "코치", "준비 끝 안내 · 남은 ${left}분")
             announce(
                 c, s, "🗣 준비 끝! ${clock(s.leaveAt)}에 나서기",
-                "${done.label} 끝났죠? 준비 끝이에요! " +
+                "${done.label} 마칠 시간이에요. 다 했으면 준비 끝! 아직이면 지금 마무리해요. " +
                     (if (spare >= 3) "나설 때까지 ${left}분, 신발 신고 짐 확인하고 ${speakClock(s.leaveAt)}에 나서요." else "지금 바로 신발 신고 나가요."),
                 notYetOf = done,
             )
@@ -186,8 +216,16 @@ object MorningCoach {
         val next = s.items[s.idx]
         val full = s.items.drop(s.idx).sumOf { it.minutes }
         val spare = left - SHOES_MIN - full
+        // 누르지 않아도 되게: '아직이면 3분 안에 끝내요. 그러면 머리 말리기는 7분만' (아직 하는 중인 경우까지 미리 말해 줌)
+        val grace = 3
+        val ifNotYet = run {
+            val sim = s0.copy(itemStart = now, items = s0.items.toMutableList().also { it[s0.idx] = done.copy(minutes = grace) })
+            val pp = plan(sim, now)
+            val adv = cutAdvice(sim.items, pp, s0.idx + 1)
+            "아직 ${done.label} 중이면 ${grace}분 안에 끝내요. " + (if (adv.isEmpty()) "그래도 뒤 일정은 다 할 수 있어요." else "그러면 $adv")
+        }
         val msg = buildString {
-            append("${done.label} 끝났죠? 지금 ${speakClock(now)}. ")
+            append("${done.label} 마칠 시간이에요. 지금 ${speakClock(now)}. 다 했으면 ")
             if (p[s.idx] <= 0) {
                 append(cutAdvice(s.items, p, s.idx))
             } else {
@@ -200,11 +238,13 @@ object MorningCoach {
                     },
                 )
             }
+            append(" ")
+            append(ifNotYet)
         }
         AppLog.i(c, "코치", "${done.label} → ${next.label} ${p[s.idx]}분 · 남은 ${left}분 · 여유 ${spare}분")
         announce(c, s, "🗣 다음: ${next.emoji} ${next.label} ${p[s.idx]}분 · 나서기까지 ${left}분", msg, notYetOf = done)
-        // 이번 항목에 쓸 분이 0이면(빼야 함) 바로 다음으로
-        scheduleTick(c, now + p[s.idx].coerceAtLeast(1) * 60_000L)
+        // 이번 항목에 쓸 분이 0이면(빼야 함) 1분 뒤 다음으로
+        planItemTicks(c, s, now, p[s.idx])
     }
 
     /** [⏳ 아직 하는 중]: 방금 넘어간 항목으로 되돌아가 이어 하고, 남은 시간에 맞춰 뒤를 줄임 */
@@ -225,7 +265,7 @@ object MorningCoach {
             (if (rest.isNotEmpty()) "대신 $rest" else "뒤 일정은 그대로 할 수 있어요.")
         AppLog.i(c, "코치", "아직 ${back.label} → ${more}분 더 · 남은 ${left}분 · $rest")
         announce(c, s2, "🗣 ${back.emoji} ${back.label} ${more}분 더 · 나서기까지 ${left}분", msg)
-        scheduleTick(c, now + more * 60_000L)
+        planItemTicks(c, s2, now, more)
     }
 
     /** [✅ 다 했어요] (지금 항목을 일찍 끝냄) */
@@ -263,6 +303,7 @@ object MorningCoach {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOnlyAlertOnce(false)
             .setAutoCancel(false)
+        // 버튼은 선택: 안 눌러도 시간대로 알아서 진행해요 (씻는 중엔 못 누르니까)
         if (notYetOf != null) b.addAction(0, "⏳ 아직 ${notYetOf.label} 중", pi(ACTION_NOT_YET, REQ + 1))
         else if (s.idx < s.items.size) b.addAction(0, "✅ ${s.items[s.idx].label} 다 했어요", pi(ACTION_DONE, REQ + 2))
         b.addAction(0, "그만", pi(ACTION_STOP, REQ + 3))
