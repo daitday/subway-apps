@@ -133,6 +133,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         message = "'${f.title}'에 지금 내 경로를 저장했어요"
     }
 
+    /**
+     * 📥 백업 파일에서 되살리기. [choices]: 들일 항목과, 같은 이름인데 내용이 다른 경우 갱신(true)/보존(false).
+     * 갱신하면 기존 경로 id를 그대로 써서 알람·자동 추적·학습 기록이 이어져요.
+     */
+    fun importRoutes(items: List<com.daitday.subwayalarm.data.RouteBackup.Item>, picked: Set<Int>, update: Map<Int, Boolean>): String {
+        var added = 0; var updated = 0; var kept = 0; var same = 0
+        val now = System.currentTimeMillis()
+        items.forEachIndexed { i, it ->
+            if (i !in picked) return@forEachIndexed
+            when (it.status) {
+                com.daitday.subwayalarm.data.RouteBackup.Status.NEW -> {
+                    val id = if (favorites.any { f -> f.id == it.incoming.id }) now + i else it.incoming.id
+                    saveFavorite(it.incoming.copy(id = id, savedAt = now)); added++
+                }
+                com.daitday.subwayalarm.data.RouteBackup.Status.SAME -> same++
+                com.daitday.subwayalarm.data.RouteBackup.Status.CONFLICT -> {
+                    if (update[i] == true) {
+                        val ex = it.existing!!
+                        saveFavorite(it.incoming.copy(id = ex.id, starred = ex.starred, savedAt = now)); updated++
+                    } else kept++
+                }
+            }
+        }
+        rescheduleDeparture()
+        val msg = listOfNotNull(
+            "추가 $added".takeIf { added > 0 }, "갱신 $updated".takeIf { updated > 0 },
+            "보존 $kept".takeIf { kept > 0 }, "이미 같음 $same".takeIf { same > 0 },
+        ).joinToString(" · ").ifEmpty { "바뀐 것 없음" }
+        com.daitday.subwayalarm.data.AppLog.i(getApplication(), "경로", "가져오기: $msg")
+        message = "📥 불러오기 완료 · $msg"
+        return msg
+    }
+
     /** 🗑 저장 경로 삭제 + 학습 기록 정리 + 내 경로 비우기 */
     fun deleteFavoriteAndClear(id: Long) {
         val title = favorites.firstOrNull { it.id == id }?.title

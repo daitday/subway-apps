@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +76,30 @@ fun SavedScreen(
     var managing by remember { mutableStateOf(false) }
     var mSel by remember { mutableStateOf(setOf<Long>()) }
     var manageAsk by remember { mutableStateOf<String?>(null) }
+    // 📤 내보내기 / 📥 가져오기 (휴대폰에 파일로)
+    var importItems by remember { mutableStateOf<List<com.daitday.subwayalarm.data.RouteBackup.Item>?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val exportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val list = vm.favorites.filter { it.id in mSel }
+        val ver = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
+        val ok = runCatching {
+            ctx.contentResolver.openOutputStream(uri, "wt")?.use { it.write(com.daitday.subwayalarm.data.RouteBackup.export(list, ver).toByteArray()) } != null
+        }.getOrDefault(false)
+        vm.message = if (ok) "📤 ${list.size}개 경로를 파일로 저장했어요 (" + list.joinToString(", ") { it.title } + ")" else "파일 저장에 실패했어요"
+        if (ok) { managing = false; mSel = emptySet() }
+    }
+    val importLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() } }.getOrNull()
+        val routes = text?.let { com.daitday.subwayalarm.data.RouteBackup.parse(it) }
+        if (routes == null) vm.message = "지각노노 경로 파일이 아니에요"
+        else importItems = com.daitday.subwayalarm.data.RouteBackup.compare(routes, vm.favorites)
+    }
     // 🗑 골라서 지우기 (예전)
     var deleting by remember { mutableStateOf(false) }
     var delSel by remember { mutableStateOf(setOf<Long>()) }
@@ -93,7 +118,7 @@ fun SavedScreen(
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("저장 목록", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("경로 생성 및 관리", fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             TextButton(onClick = {
                 managing = false
                 selecting = !selecting
@@ -128,8 +153,9 @@ fun SavedScreen(
             val one = vm.favorites.firstOrNull { it.id == mSel.singleOrNull() }
             val on = !vm.tracking.value.active
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp).background(AppColors.Card.copy(alpha = 0.6f), RoundedCornerShape(14.dp)).padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+                Modifier.fillMaxWidth().padding(top = 8.dp).background(AppColors.Card.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                    .horizontalScroll(rememberScrollState()).padding(horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 @Composable
                 fun Tool(text: String, enabled: Boolean, color: Color = AppColors.TextPrimary, onClick: () -> Unit) =
@@ -140,20 +166,33 @@ fun SavedScreen(
                     Tool("＋ 새 경로", true, AppColors.Accent) { vm.newRoute(); onBack() }
                     Tool("💾 지금 경로 저장", (vm.draft ?: vm.plan).legs.isNotEmpty() && vm.favoriteForCurrent() == null) { onSaveNew() }
                     Tool("☑ 골라서 관리", vm.favorites.isNotEmpty()) { managing = true; mSel = emptySet() }
+                    Tool("📥 파일 불러오기", true) { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*")) }
                 } else {
                     Tool("📂 불러오기", one != null) { one?.let { vm.applyFavorite(it); vm.message = "'${it.title}'을(를) 불러왔어요"; managing = false; mSel = emptySet(); onBack() } }
                     Tool("💾 덮어쓰기", one != null && (vm.draft ?: vm.plan).legs.isNotEmpty()) { manageAsk = "save" }
+                    Tool("📤 파일로 저장" + if (mSel.size > 1) " ${mSel.size}" else "", mSel.isNotEmpty()) {
+                        exportLauncher.launch("지각노노_경로_${java.time.LocalDate.now().toString().replace("-", "")}.json")
+                    }
                     Tool("🗑 삭제" + if (mSel.size > 1) " ${mSel.size}" else "", mSel.isNotEmpty(), Color(0xFFFF8A80)) { manageAsk = "delete" }
                     Tool("취소", true, AppColors.TextSecondary) { managing = false; mSel = emptySet() }
                 }
             }
             if (managing) Text(
                 when (mSel.size) {
-                    0 -> "경로를 눌러 고르세요 (여러 개 고르면 삭제만)"
-                    1 -> "'${one?.title}' · 📂 내 경로로 불러오기 / 💾 지금 내 경로로 덮어쓰기 / 🗑 삭제"
-                    else -> "${mSel.size}개 선택 · 🗑 삭제"
+                    0 -> "경로를 눌러 고르세요 (여러 개 고르면 파일로 저장·삭제)"
+                    1 -> "'${one?.title}' · 📂 상세경로로 불러오기 / 💾 지금 경로로 덮어쓰기 / 📤 파일로 저장 / 🗑 삭제"
+                    else -> "${mSel.size}개 선택 · 📤 파일로 저장 / 🗑 삭제"
                 },
                 fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(start = 6.dp, top = 2.dp),
+            )
+        }
+
+        // 🛰 지금 자동 추적이 켜진 경로 (여기서 [🛰 자동 추적]으로 관리)
+        if (!selecting && vm.autoTrack.isNotEmpty()) {
+            val names = vm.autoTrack.mapNotNull { a -> vm.favorites.firstOrNull { it.id == a.favoriteId }?.title }
+            Text(
+                "🛰 자동 추적 켜짐: " + names.joinToString(", ") + " · 위 [🛰 자동 추적]에서 바꾸기·끄기",
+                fontSize = 13.sp, color = AppColors.Accent, modifier = Modifier.padding(start = 6.dp, top = 6.dp),
             )
         }
 
@@ -215,6 +254,72 @@ fun SavedScreen(
                 }
             }
         }
+    }
+
+    importItems?.let { items ->
+        var picked by remember(items) { mutableStateOf(items.indices.filter { items[it].status != com.daitday.subwayalarm.data.RouteBackup.Status.SAME }.toSet()) }
+        var update by remember(items) { mutableStateOf(mapOf<Int, Boolean>()) }
+        val conflicts = items.indices.filter { items[it].status == com.daitday.subwayalarm.data.RouteBackup.Status.CONFLICT }
+        AlertDialog(
+            onDismissRequest = { importItems = null },
+            title = { Text("📥 파일에서 경로 불러오기 (${items.size}개)") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("되살릴 경로를 고르세요.", fontSize = 13.sp, color = AppColors.TextSecondary)
+                    if (conflicts.isNotEmpty()) Text(
+                        "⚠ 이름이 같은데 내용이 다른 경로가 ${conflicts.size}개 있어요. 경로마다 [갱신](파일 내용으로 바꿈) 또는 [보존](지금 것 그대로)을 골라 주세요.",
+                        fontSize = 13.sp, color = Color(0xFFFFC947),
+                    )
+                    items.forEachIndexed { i, it ->
+                        val f = it.incoming
+                        Column(
+                            Modifier.fillMaxWidth().background(AppColors.Card, RoundedCornerShape(12.dp)).padding(8.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = i in picked, enabled = it.status != com.daitday.subwayalarm.data.RouteBackup.Status.SAME,
+                                    onCheckedChange = { c -> picked = if (c) picked + i else picked - i },
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(f.title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Text(f.summary, fontSize = 12.sp, color = AppColors.TextSecondary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(
+                                        when (it.status) {
+                                            com.daitday.subwayalarm.data.RouteBackup.Status.NEW -> "🆕 새 경로로 추가"
+                                            com.daitday.subwayalarm.data.RouteBackup.Status.SAME -> "✓ 지금 것과 똑같아요 (건너뜀)"
+                                            com.daitday.subwayalarm.data.RouteBackup.Status.CONFLICT ->
+                                                "⚠ 같은 이름, 다른 내용: " + com.daitday.subwayalarm.data.RouteBackup.diffText(it.existing!!, f)
+                                        },
+                                        fontSize = 12.sp,
+                                        color = if (it.status == com.daitday.subwayalarm.data.RouteBackup.Status.CONFLICT) Color(0xFFFFC947) else AppColors.TextSecondary,
+                                    )
+                                }
+                            }
+                            if (it.status == com.daitday.subwayalarm.data.RouteBackup.Status.CONFLICT && i in picked) Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 40.dp),
+                            ) {
+                                androidx.compose.material3.FilterChip(
+                                    selected = update[i] == true, onClick = { update = update + (i to true) },
+                                    label = { Text("갱신 (파일 내용으로)", fontSize = 12.sp) },
+                                )
+                                androidx.compose.material3.FilterChip(
+                                    selected = update[i] == false, onClick = { update = update + (i to false) },
+                                    label = { Text("보존 (지금 것)", fontSize = 12.sp) },
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                val undecided = conflicts.any { it in picked && update[it] == null }
+                TextButton(
+                    onClick = { vm.importRoutes(items, picked, update); importItems = null },
+                    enabled = picked.isNotEmpty() && !undecided,
+                ) { Text(if (undecided) "갱신/보존을 골라 주세요" else "불러오기") }
+            },
+            dismissButton = { TextButton(onClick = { importItems = null }) { Text("취소") } },
+        )
     }
 
     when (manageAsk) {

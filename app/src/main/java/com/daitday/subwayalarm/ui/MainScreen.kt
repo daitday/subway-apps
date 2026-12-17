@@ -146,7 +146,7 @@ fun MainScreen(
         )
 
         // 메인 버튼은 [바로 시작](현황판)과 [저장 목록]만. 경로 목록·관리는 저장 목록에서
-        PillButton("저장 목록", Icons.Default.Bookmarks, Modifier.fillMaxWidth(), onClick = onShowSaved)
+        PillButton("경로 생성 및 관리", Icons.Default.Bookmarks, Modifier.fillMaxWidth(), onClick = onShowSaved)
 
         // ---- 내 경로 (구간 구성) ----
         Column(
@@ -161,7 +161,7 @@ fun MainScreen(
                 val shownName = vm.favoriteForCurrent()?.title
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "🗺 내 경로" + (shownName?.let { " ($it)" } ?: ""),
+                        "🗺 상세경로" + (shownName?.let { " ($it)" } ?: ""),
                         fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     if (journey != null) Text(
