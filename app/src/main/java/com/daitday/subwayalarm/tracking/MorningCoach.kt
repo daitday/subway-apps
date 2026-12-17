@@ -7,7 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import com.daitday.subwayalarm.MainActivity
+import com.daitday.subwayalarm.ui.MainActivity
 import com.daitday.subwayalarm.R
 import com.daitday.subwayalarm.data.AppLog
 import com.daitday.subwayalarm.data.Prefs
