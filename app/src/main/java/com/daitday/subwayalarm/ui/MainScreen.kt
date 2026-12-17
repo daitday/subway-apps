@@ -126,10 +126,10 @@ fun MainScreen(
     ) {
         Header(
             onShowSettings, onShowInfo, onShowHelp,
-            // 베타: 관리자 모드 없이 누구나 기록·학습·진단 로그를 볼 수 있게
-            adminLabel = "📊 기록 · AI 학습 · 진단 로그",
-            onShowAdmin = { vm.screen = Screen.Dev },
+            adminLabel = if (vm.devMode) "🛠 관리자 · 기능 테스트" else "🔐 관리자",
+            onShowAdmin = { if (vm.devMode) vm.screen = Screen.Dev else showAdmin = true },
         ) { vm.screen = Screen.Alarm }
+        if (showAdmin) AdminLoginDialog(vm, onDismiss = { showAdmin = false }, onLoggedIn = { showAdmin = false; vm.screen = Screen.Dev })
 
         // ===== 현황판: 지금 무엇을 해야 하는지 (추적 상태·경로 이름·다음 행동·알람·자동 추적) =====
         StatusBoard(
@@ -302,7 +302,7 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
 }
 
 /** 오른쪽 위 ☰ 메뉴 보이기 (베타에서는 끔) */
-private const val MENU_ENABLED = false
+private const val MENU_ENABLED = true
 
 @Composable
 private fun PillButton(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector, modifier: Modifier, onClick: () -> Unit) {

@@ -362,10 +362,10 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("⚙ 설정 · 알람") },
+        title = { Text("설정") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("🔔 내릴 곳 도착 알람", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("내릴 곳 미리 알림", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 listOf(
                     2 to "2정거장 전부터 (2·1정거장 전 + 도착)",
                     1 to "1정거장 전 (1정거장 전 + 도착)",
@@ -379,9 +379,56 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                         Text(label, fontSize = 15.sp)
                     }
                 }
-                // 베타: 설정은 알람만 보이게 (음성 안내·아침 코치·버스 인증키는 기본값으로 동작)
-                TextButton(onClick = { onDismiss(); vm.screen = Screen.Alarm }, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("⏰ 기상·출발 알람 관리 열기", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("🗣 음성 안내", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("\"신도림역까지 2정거장 남았습니다\"처럼 말로 알려줘요", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    }
+                    Switch(checked = vm.voiceGuide, onCheckedChange = { vm.changeVoiceGuide(it) })
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("🧴 아침 준비 코치", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text("기상 알람을 끄면 준비 항목마다 '씻기 끝났죠? 다음은…', '머리 말릴 시간은 없어요'처럼 나설 때까지 안내해요", fontSize = 12.sp, color = AppColors.TextSecondary)
+                    }
+                    Switch(checked = vm.morningCoach, onCheckedChange = { vm.changeMorningCoach(it) })
+                }
+                Text(
+                    "환승 안내와 GPS가 약할 때 시간 추정은 자동이에요. 소리는 메인 화면 🔊 버튼으로 켜고 꺼요 (끄면 음성 없이 진동만).",
+                    fontSize = 12.sp, color = AppColors.TextSecondary,
+                )
+
+                Row(
+                    Modifier.fillMaxWidth().clickable { showKeys = !showKeys }.padding(top = 14.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("버스 정보 인증키", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(
+                        when {
+                            vm.apiKey.isNotBlank() || vm.apiKeyGyeonggi.isNotBlank() -> "직접 입력함 "
+                            vm.hasBuiltInBusKey -> "기본 키 사용 중 "
+                            else -> ""
+                        },
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
+                    )
+                    Text(if (showKeys) "▲" else "▼", color = AppColors.TextSecondary)
+                }
+                if (showKeys) {
+                    OutlinedTextField(
+                        value = key, onValueChange = { key = it.trim() },
+                        label = { Text("서울 버스 인증키") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = keyGg, onValueChange = { keyGg = it.trim() },
+                        label = { Text("경기 버스 인증키 (같으면 비워두기)") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    )
+                    Text(
+                        if (vm.hasBuiltInBusKey) "앱에 기본 인증키가 들어 있어서 비워 두면 그대로 버스 검색이 돼요. 내 키를 넣으면 그 키를 먼저 써요(이 휴대폰에만 저장)."
+                        else "공공데이터포털 일반 인증키. 받는 방법은 메뉴 → 도움말을 보세요. 이 휴대폰에만 저장돼요.",
+                        fontSize = 12.sp, color = AppColors.TextSecondary,
+                    )
                 }
             }
         },
