@@ -731,7 +731,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val d = java.time.LocalDate.now()
         val o = com.daitday.subwayalarm.data.Guard.learn(
             getApplication(), favId, f.title, d, "", late = late, leaveDelay = 0,
-            segOver = listOf("구로11번 버스" to (late - 1).coerceAtLeast(0)), calibratedMin = 0,
+            segOver = listOf("○○번 버스" to (late - 1).coerceAtLeast(0)), calibratedMin = 0,
         )
         o?.let { com.daitday.subwayalarm.tracking.Notifications.schedule(getApplication(), it.title, it.text) }
         aiTick++; rescheduleDeparture()

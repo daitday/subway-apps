@@ -37,7 +37,7 @@ data class AlarmItem(
     val homeWalkSec: Int = 0,
     /** 첫 탑승 대기(초) */
     val firstWaitSec: Int = 0,
-    /** 첫 수단 이름 (예: 구로11번 버스, 지하철 2호선) */
+    /** 첫 수단 이름 (예: ○○번 버스, 지하철 2호선) */
     val firstRide: String = "",
     /** 첫 승차 정류장/역 */
     val firstStop: String = "",

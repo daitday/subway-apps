@@ -250,7 +250,7 @@ private fun SavedRow(
             Spacer(Modifier.width(6.dp))
             Column(Modifier.weight(1f)) {
                 Text(fav.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // 구간 아이콘 줄: 🚶 → 🚌 470 → 🚇 대림→잠실
+                // 구간 아이콘 줄: 🚶 → 🚌 470 → 🚇 신도림→강남
                 Text(
                     plan.legs.joinToString(" → ") {
                         when (it) {

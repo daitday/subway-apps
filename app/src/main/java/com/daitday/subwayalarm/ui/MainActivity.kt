@@ -381,7 +381,7 @@ private fun SettingsDialog(vm: AppViewModel, onDismiss: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("🗣 음성 안내", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("\"대림역까지 2정거장 남았습니다\"처럼 말로 알려줘요", fontSize = 12.sp, color = AppColors.TextSecondary)
+                        Text("\"신도림역까지 2정거장 남았습니다\"처럼 말로 알려줘요", fontSize = 12.sp, color = AppColors.TextSecondary)
                     }
                     Switch(checked = vm.voiceGuide, onCheckedChange = { vm.changeVoiceGuide(it) })
                 }

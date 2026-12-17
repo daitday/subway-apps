@@ -89,7 +89,7 @@ fun DevScreen(vm: AppViewModel, onBack: () -> Unit) {
     // 지금 경로의 마지막 3곳 (도착 알람 테스트에 씀)
     val route = vm.built.route
     val stops = route?.stops?.map { it.station.name }.orEmpty()
-    val simNames = if (stops.size >= 3) stops.takeLast(3) else listOf("가산디지털단지", "남구로", "대림")
+    val simNames = if (stops.size >= 3) stops.takeLast(3) else listOf("다다음역", "다음역", "도착역")
     val simUnit = if (route?.stops?.lastOrNull()?.station?.isBus == true) "정류장" else "역"
     val hasLocation = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
