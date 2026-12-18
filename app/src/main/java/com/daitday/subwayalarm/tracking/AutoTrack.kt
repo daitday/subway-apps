@@ -45,6 +45,14 @@ object AutoTrack {
     fun nextStart(a: AlarmItem, now: LocalDateTime = LocalDateTime.now()): LocalDateTime? =
         DepartureAlarm.nextLeave(a.copy(wakeOn = false), now)?.minusMinutes(LEAD_MIN.toLong())
 
+    /** 🏢 퇴근형이면 퇴근 시각 5분 전보다 일찍 시작하지 않음 */
+    private fun notBeforeReady(a: AlarmItem, st: LocalDateTime): LocalDateTime {
+        if (a.readyMinute < 0) return st
+        val r = st.toLocalDate().atTime(a.readyMinute / 60, a.readyMinute % 60).minusMinutes(LEAD_MIN.toLong())
+        val near = if (r.isAfter(st.plusHours(12))) r.minusDays(1) else if (r.isBefore(st.minusHours(12))) r.plusDays(1) else r
+        return if (st.isBefore(near)) near else st
+    }
+
     private fun pending(context: Context, favId: Long, flags: Int): PendingIntent? =
         PendingIntent.getBroadcast(
             context, REQ_BASE + Math.floorMod(favId, 100_000L).toInt(),
@@ -63,8 +71,8 @@ object AutoTrack {
             if (!raw.enabled) continue
             val a = AlarmItem.withLearning(context, raw)
             val favId = raw.favoriteId ?: continue
-            val habit = com.daitday.subwayalarm.data.Habit.shiftMin(context, favId)
-            fun startOf(now: LocalDateTime) = nextStart(a, now)?.let { st -> st.minusMinutes(DepartureAlarm.earlyFor(context, prefs, a, st.toLocalDate()).toLong() + habit) }
+            val habit = if (a.readyMinute >= 0) 0 else com.daitday.subwayalarm.data.Habit.shiftMin(context, favId)
+            fun startOf(now: LocalDateTime) = nextStart(a, now)?.let { st -> notBeforeReady(a, st.minusMinutes(DepartureAlarm.earlyFor(context, prefs, a, st.toLocalDate()).toLong() + habit)) }
             var at = startOf(LocalDateTime.now()) ?: continue
             // 이번 회차를 이미 처리(시작·건너뜀)했으면 다음 회차로.
             // 예전엔 시작 시각이 지났어도 나설 시각 전이면 같은 회차를 '3초 뒤'로 다시 잡아서,

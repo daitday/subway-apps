@@ -70,6 +70,19 @@ object Habit {
         return Math.round(med * w).toInt().coerceIn(0, MAX_SHIFT)
     }
 
+    /**
+     * 🏢 퇴근형(나설 수 있는 시각이 정해진 경로): 퇴근 시각 뒤 실제로 몇 분 뒤에 나서는지 (최근 5번 중앙값, 0~40분).
+     * 알람을 당기는 대신 '도착 예정'을 그만큼 늦게 잡는 데 써요.
+     */
+    fun fixedDelay(c: Context, favId: Long): Int {
+        if (favId < 0) return 0
+        val last = entries(c, favId).filter { it.leaveDelay in -30..90 }.takeLast(USE_LAST)
+        if (last.isEmpty()) return 0
+        val v = last.map { it.leaveDelay.coerceAtLeast(0) }.sorted()
+        val med = if (v.size % 2 == 1) v[v.size / 2] else (v[v.size / 2 - 1] + v[v.size / 2]) / 2
+        return med.coerceIn(0, 40)
+    }
+
     /** 늦게 나선 원인 한 줄 */
     fun cause(leaveDelay: Int, wakeLate: Int?): String = when {
         wakeLate == null -> "준비하다 늦어졌어요"

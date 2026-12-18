@@ -154,11 +154,17 @@ object DepartureAlarm {
             val a = AlarmItem.withLearning(context, raw)
             if (!a.enabled || !a.hasTarget || (!a.wakeOn && !a.departOn)) continue
             // 🚪 출발 습관만큼 알람이 먼저 울리니, 회차도 그만큼 앞당겨 판단 (먼저 울린 나서기 알람 뒤 같은 회차를 다시 잡지 않게)
-            val habit = a.favoriteId?.let { com.daitday.subwayalarm.data.Habit.shiftMin(context, it) } ?: 0
+            // 🏢 퇴근형(나설 수 있는 시각이 정해진 경로)은 그 시각 전에 나서라고 하지 않으니 알람을 당기지 않음
+            val habit = if (a.readyMinute >= 0) 0 else a.favoriteId?.let { com.daitday.subwayalarm.data.Habit.shiftMin(context, it) } ?: 0
             val baseLeave = nextLeave(a, now.plusMinutes(habit.toLong())) ?: continue
             // 🤖 AI 예측: 이 경로·요일·날씨라면 평소보다 몇 분 일찍 나서야 하는지 (기록 3번부터)
             // + 🤖 요일별 보정(예: 월요일은 버스가 5분 더 걸림)
-            val leave = baseLeave.minusMinutes(earlyFor(context, prefs, a, baseLeave.toLocalDate()).toLong())
+            val leave0 = baseLeave.minusMinutes(earlyFor(context, prefs, a, baseLeave.toLocalDate()).toLong())
+            // 🏢 퇴근형: AI 예측·보정·🛡 조건이 더 일찍 나서라고 해도 퇴근 시각(나설 수 있는 시각) 전으로는 당기지 않음
+            //   (예: 퇴근 18:30인데 18:28에 '지금 나서세요'가 울리던 문제) → 대신 도착이 그만큼 늦어짐
+            val readyAt = if (a.readyMinute >= 0) leave0.toLocalDate().atTime(a.readyMinute / 60, a.readyMinute % 60)
+                .let { if (it.isAfter(leave0.plusHours(12))) it.minusDays(1) else if (it.isBefore(leave0.minusHours(12))) it.plusDays(1) else it } else null
+            val leave = if (readyAt != null && leave0.isBefore(readyAt)) readyAt else leave0
             val leaveMs = leave.atZone(zone).toInstant().toEpochMilli()
             // 이 알람의 준비 항목(씻기·식사…) + 그날 비·눈이면 날씨 항목만큼 더 일찍
             val routine = prepFor(prefs, a).take(MAX_STEPS)
@@ -413,6 +419,8 @@ object DepartureAlarm {
             stage == STAGE_SOON -> "${minsLeft}분 뒤 출발이에요" to "$clock 에 나서야 🎯 $goal 에 도착해요 · 신발 신을 시간!$habitNote$lateNote"
             minsLeft >= 1 -> "🚪 ${minsLeft}분 뒤 나서야 해요 ($clock)" to "지금 신발 신고 나갈 준비! $habitNote · " + aiNote +
                 (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표$lateNote · 눌러서 추적 시작"
+            a.readyMinute >= 0 && minsLeft < 1 -> "🏢 나설 시간이에요 (퇴근)" to aiNote +
+                (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 예정$lateNote · 눌러서 추적 시작"
             else -> "지금 나서세요!" to aiNote + (if (a.firstRide.isNotEmpty()) "$boardClock ${a.firstStop}에서 ${a.firstRide} · " else "") + "🎯 $goal 도착 목표 ($target $label)$lateNote · 눌러서 추적 시작"
         }
         ReminderScheduler.createChannel(context)

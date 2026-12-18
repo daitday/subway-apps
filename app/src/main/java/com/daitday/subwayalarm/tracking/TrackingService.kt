@@ -480,7 +480,14 @@ class TrackingService : Service() {
             if (kotlin.math.abs(best - now) <= 60 * 60_000L) arrival = best + total
         }
         // 4) 지금 출발
-        val fixedArrival = arrival ?: (now + total)
+        var fixedArrival = arrival ?: (now + total)
+        // 🏢 퇴근형: 나설 수 있는 시각(퇴근) + 평소 실제로 나서는 지연(배운 값과 직접 넣은 값 중 큰 쪽)보다 일찍 나서는 계획은 없음
+        //   → 계획 출발 = 그 시각, 계획 도착 = 그 시각 + 소요 (약속에 늦으면 그건 '알려줄 정보'이지 '왜 안 나가냐'가 아님)
+        fixedReadyWall = null
+        readyWallFor(now)?.let { rw ->
+            fixedReadyWall = rw
+            if (fixedArrival - total < rw) fixedArrival = rw + total
+        }
 
         plannedArrivalWall = fixedArrival
         plannedStartWall = fixedArrival - total
@@ -489,6 +496,22 @@ class TrackingService : Service() {
         plannedBoardWall = if (saved != null && saved[1] == fixedArrival) saved[2] else plannedStartWall + preBoard
         prefs.tripBaseline = longArrayOf(saved?.get(0) ?: now, fixedArrival, plannedBoardWall, appointment ?: 0L, 0L)
         lastNotifiedMin = null
+    }
+
+    /** 🏢 퇴근형이면 이번 퇴근의 '나설 수 있는 시각'(벽시계 ms) */
+    private var fixedReadyWall: Long? = null
+
+    private fun readyWallFor(now: Long): Long? {
+        val fav = prefs.favorites().firstOrNull { it.id == tripFavId }
+        val readyMin = fav?.readyMinute ?: prefs.planReady.takeIf { it >= 0 && tripFavId < 0 } ?: return null
+        val userDelay = fav?.readyDelay ?: prefs.planReadyDelay
+        val learned = com.daitday.subwayalarm.data.Habit.fixedDelay(this, tripFavId)
+        val m = readyMin + maxOf(userDelay, learned)
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now()
+        return listOf(today.minusDays(1), today, today.plusDays(1))
+            .map { it.atStartOfDay(zone).toInstant().toEpochMilli() + m * 60_000L }
+            .minByOrNull { kotlin.math.abs(it - now) }
     }
 
     /** 도착하면 이번 이동의 고정 계획을 끝냄 (다음 이동은 새 계획) */
@@ -543,6 +566,20 @@ class TrackingService : Service() {
         TrackingState.update { it.copy(scheduleDeltaSec = deltaMs?.let { d -> (d / 1000).toInt() }, slackSec = slack, etaWallMs = eta, plannedArrivalMs = plannedArrivalWall) }
         // 마지막 역(추정 포함)에 닿은 뒤로는 '늦어지고 있어요' 알림·진동을 하지 않음
         if (deltaMs == null || t.remaining == 0) return
+        // 🏢 퇴근형: 아직 안 나섰으면 재촉하지 않고, 퇴근 시각 10분 뒤에 한 번만 '지금 나서면 몇 시 도착'
+        fixedReadyWall?.let { rw ->
+            if (t.awaitingFirstFix) {
+                if (now >= rw + 10 * 60_000L && firedAlerts.add("fixed-wait")) {
+                    val eta = now + (built?.totalSeconds(legs()) ?: 0) * 1000L
+                    Notifications.schedule(
+                        this, "🏢 퇴근 시간이 지났어요",
+                        "지금 나서면 ${hhmm(eta)} 도착 예정" + (appointmentWall?.let { a -> if (eta > a) " · 약속에 ${(eta - a) / 60_000}분 늦을 수 있어요" else " · 약속까지 여유 ${(a - eta) / 60_000}분" } ?: ""),
+                    )
+                    log("퇴근형: 퇴근 10분 뒤 아직 출발 전 → 안내 1회")
+                }
+                return
+            }
+        }
 
         val min = (deltaMs / 60_000L).toInt()   // 0쪽으로 버림
         val last = lastNotifiedMin
@@ -695,7 +732,14 @@ class TrackingService : Service() {
             com.daitday.subwayalarm.data.Habit.record(this, tripFavId, today, leaveDelay, wakeLate)
             val after = com.daitday.subwayalarm.data.Habit.shiftMin(this, tripFavId)
             log("출발 습관: 오늘 ${leaveDelay}분 (기상 ${wakeLate ?: "-"}분 늦음) · 알람 먼저 ${before}→${after}분")
-            if (leaveDelay >= 2) {
+            if (fixedReadyWall != null) {
+                // 🏢 퇴근형: 늦게 나선 걸 탓하지 않고, 평소 퇴근 후 나서는 시간을 배워 도착 예정에 반영
+                val fd = com.daitday.subwayalarm.data.Habit.fixedDelay(this, tripFavId)
+                if (fd >= 2) Notifications.schedule(
+                    this, "🏢 '$name' 퇴근 후 평소 ${fd}분 뒤에 나서요",
+                    "다음 퇴근부터 도착 예정과 자동 추적을 그만큼 늦춰서 계산할게요",
+                )
+            } else if (leaveDelay >= 2) {
                 Notifications.schedule(
                     this, "🚪 '$name' 안내보다 ${leaveDelay}분 늦게 나섰어요",
                     "원인: ${com.daitday.subwayalarm.data.Habit.cause(leaveDelay, wakeLate)}. " +
@@ -707,7 +751,8 @@ class TrackingService : Service() {
         }
         val guard = com.daitday.subwayalarm.data.Guard.learn(
             this, tripFavId, name, today, DepartureAlarm.weatherKindFor(prefs, tripFavId, today),
-            late = arriveDelay - departLate.coerceAtLeast(0), leaveDelay = 0, segOver = segOver, calibratedMin = calibratedMin,
+            // 🏢 퇴근형은 나서는 시각을 당길 수 없으니 조건(더 일찍 나서기)을 만들지 않음
+            late = if (fixedReadyWall != null) 0 else arriveDelay - departLate.coerceAtLeast(0), leaveDelay = 0, segOver = segOver, calibratedMin = calibratedMin,
         )
         if (guard != null) Notifications.schedule(this, guard.title, guard.text)
         else if (changes.isNotEmpty()) {
