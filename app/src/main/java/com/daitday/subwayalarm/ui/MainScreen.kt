@@ -613,6 +613,11 @@ private fun ScheduleLine(t: TrackingSnapshot) {
         fun hm(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%02d:%02d".format(it.hour, it.minute) }
         val left = ((eta - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0)
         Text("도착 예정 ${hm(eta)} · 🎯 목표 ${hm(plan)} · 남은 시간 ${left}분", fontSize = 13.sp, color = AppColors.TextSecondary)
+        // 🏢 퇴근형: 목표는 그대로 두고, 퇴근 시각 때문에 생기는 차이를 따로 설명
+        if (t.fixedLateMin > 0 && t.fixedReadyMs != null) Text(
+            "🏢 ${hm(t.fixedReadyMs)}에 나설 수 있어서 가장 빨라도 ${hm(plan + t.fixedLateMin * 60_000L)} 도착 · 🎯 목표보다 ${t.fixedLateMin}분 늦어요 (계획보다 늦음은 이 시각 기준)",
+            fontSize = 13.sp, color = Color(0xFFFFC947),
+        )
     }
 }
 

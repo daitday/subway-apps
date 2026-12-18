@@ -55,6 +55,8 @@ class TrackingService : Service() {
     private var plannedStartWall = 0L
     /** 계획상 도착 시각 */
     private var plannedArrivalWall = 0L
+    /** 진행 판단 기준 도착 (보통 = 목표, 🏢 퇴근형이면 퇴근 시각에 나서서 도착하는 시각) */
+    private var baselineArrivalWall = 0L
     /** 약속 시각 (도착 목표 기준일 때만) */
     private var appointmentWall: Long? = null
     /** 계획상 첫 탑승 시각 */
@@ -296,7 +298,7 @@ class TrackingService : Service() {
     private fun autoShouldStop(t: StationTracker): Boolean {
         val now = System.currentTimeMillis()
         if (t.awaitingFirstFix && now - autoStartedAt > AUTO_NO_MOVE_MS) return true
-        return plannedArrivalWall > 0 && now > plannedArrivalWall + AUTO_OVERTIME_MS
+        return baselineArrivalWall > 0 && now > baselineArrivalWall + AUTO_OVERTIME_MS
     }
 
     private var boardKey = ""
@@ -480,17 +482,19 @@ class TrackingService : Service() {
             if (kotlin.math.abs(best - now) <= 60 * 60_000L) arrival = best + total
         }
         // 4) 지금 출발
-        var fixedArrival = arrival ?: (now + total)
-        // 🏢 퇴근형: 나설 수 있는 시각(퇴근) + 평소 실제로 나서는 지연(배운 값과 직접 넣은 값 중 큰 쪽)보다 일찍 나서는 계획은 없음
-        //   → 계획 출발 = 그 시각, 계획 도착 = 그 시각 + 소요 (약속에 늦으면 그건 '알려줄 정보'이지 '왜 안 나가냐'가 아님)
+        val fixedArrival = arrival ?: (now + total)
+        // 🎯 도착 목표는 사용자가 정한 값 그대로 (화면·기록 기준)
+        plannedArrivalWall = fixedArrival
+        // 🏢 퇴근형: 나설 수 있는 시각(퇴근) + 평소 나서는 지연보다 일찍 나서는 계획은 없음
+        //   → '현실적인 계획'(진행 판단 기준) = 그 시각에 나서서 도착하는 시각. 목표보다 늦으면 그 차이를 알려줌
+        var baseline = fixedArrival
         fixedReadyWall = null
         readyWallFor(now)?.let { rw ->
             fixedReadyWall = rw
-            if (fixedArrival - total < rw) fixedArrival = rw + total
+            if (fixedArrival - total < rw) baseline = rw + total
         }
-
-        plannedArrivalWall = fixedArrival
-        plannedStartWall = fixedArrival - total
+        baselineArrivalWall = baseline
+        plannedStartWall = baseline - total
         appointmentWall = appointment
         // 계획상 탈 시각: 처음 정한 값 유지 (경로가 바뀌면 고정 도착에서 거꾸로)
         plannedBoardWall = if (saved != null && saved[1] == fixedArrival) saved[2] else plannedStartWall + preBoard
@@ -559,11 +563,12 @@ class TrackingService : Service() {
             // 다시 시작한 경우엔 이미 타고 있을 수 있어 위치 확인 전까지 판단하지 않음
             if (resumed) null else (now - plannedBoardWall).takeIf { it > 0 }
         } else {
-            now + remainSec * 1000L - plannedArrivalWall
+            now + remainSec * 1000L - baselineArrivalWall
         }
-        val eta = if (deltaMs != null) plannedArrivalWall + deltaMs else plannedArrivalWall
+        val eta = if (deltaMs != null) baselineArrivalWall + deltaMs else baselineArrivalWall
         val slack = appointmentWall?.let { ((it - eta) / 1000).toInt() }
-        TrackingState.update { it.copy(scheduleDeltaSec = deltaMs?.let { d -> (d / 1000).toInt() }, slackSec = slack, etaWallMs = eta, plannedArrivalMs = plannedArrivalWall) }
+        TrackingState.update { it.copy(scheduleDeltaSec = deltaMs?.let { d -> (d / 1000).toInt() }, slackSec = slack, etaWallMs = eta, plannedArrivalMs = plannedArrivalWall,
+                fixedLateMin = ((baselineArrivalWall - plannedArrivalWall) / 60_000L).toInt().coerceAtLeast(0), fixedReadyMs = fixedReadyWall) }
         // 마지막 역(추정 포함)에 닿은 뒤로는 '늦어지고 있어요' 알림·진동을 하지 않음
         if (deltaMs == null || t.remaining == 0) return
         // 🏢 퇴근형: 아직 안 나섰으면 재촉하지 않고, 퇴근 시각 10분 뒤에 한 번만 '지금 나서면 몇 시 도착'
@@ -584,7 +589,8 @@ class TrackingService : Service() {
         val min = (deltaMs / 60_000L).toInt()   // 0쪽으로 버림
         val last = lastNotifiedMin
         val left = ((eta - now) / 60_000L).coerceAtLeast(0)
-        val detail = "도착 예정 ${hhmm(eta)} (계획 ${hhmm(plannedArrivalWall)}) · 남은 시간 ${left}분" +
+        val detail = "도착 예정 ${hhmm(eta)} (🎯 목표 ${hhmm(plannedArrivalWall)}" +
+            (if (baselineArrivalWall > plannedArrivalWall + 60_000) " · 퇴근 시각 기준 ${hhmm(baselineArrivalWall)}" else "") + ") · 남은 시간 ${left}분" +
             (slack?.let { s -> if (s >= 0) " · 약속까지 여유 ${s / 60}분" else " · 약속에 ${(-s + 59) / 60}분 늦을 수 있어요" } ?: "")
         when {
             kotlin.math.abs(min) < 2 -> {

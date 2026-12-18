@@ -39,6 +39,10 @@ data class TrackingSnapshot(
     val etaWallMs: Long? = null,
     /** 고정된 계획 도착 시각(벽시계 ms) */
     val plannedArrivalMs: Long? = null,
+    /** 🏢 퇴근형: 나설 수 있는 시각에 나서도 🎯 목표보다 늦는 분 (0 = 목표 안에 도착 가능) */
+    val fixedLateMin: Int = 0,
+    /** 🏢 퇴근형: 나설 수 있는 시각 (벽시계 ms) */
+    val fixedReadyMs: Long? = null,
 )
 
 /** 서비스와 화면이 함께 보는 추적 상태 */
