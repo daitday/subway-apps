@@ -105,6 +105,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun newRoute() {
         beforeNew = plan
         draft = null; draftIsReverse = false; editingFavoriteId = null
+        // 새 경로는 다른 경로의 '나설 수 있는 시각'(예: 퇴근 18:30)을 물려받지 않음
+        planReady = -1; prefs.planReady = -1; planReadyDelay = 0; prefs.planReadyDelay = 0
         updatePlan(emptyList())
         creatingRoute = true
     }

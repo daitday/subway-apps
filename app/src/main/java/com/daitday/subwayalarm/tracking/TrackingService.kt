@@ -497,7 +497,7 @@ class TrackingService : Service() {
         //   → '현실적인 계획'(진행 판단 기준) = 그 시각에 나서서 도착하는 시각. 목표보다 늦으면 그 차이를 알려줌
         var baseline = fixedArrival
         fixedReadyWall = null
-        readyWallFor(now)?.let { rw ->
+        readyWallFor(fixedArrival - total)?.let { rw ->
             fixedReadyWall = rw
             val earliest = rw + total
             if (earliest > fixedArrival) {
@@ -524,11 +524,13 @@ class TrackingService : Service() {
         val userDelay = fav?.readyDelay ?: prefs.planReadyDelay
         val learned = com.daitday.subwayalarm.data.Habit.fixedDelay(this, tripFavId)
         val m = readyMin + maxOf(userDelay, learned)
+        // [now] = 계획상 나서야 할 시각. 그 뒤 3시간 안의 '나설 수 있는 시각'만 반영
+        //   (아침 경로에 남은 퇴근 18:30 때문에 '계획보다 640분 빠름'·'약속에 626분 늦어요'가 나오던 문제)
         val zone = java.time.ZoneId.systemDefault()
         val today = java.time.LocalDate.now()
         return listOf(today.minusDays(1), today, today.plusDays(1))
             .map { it.atStartOfDay(zone).toInstant().toEpochMilli() + m * 60_000L }
-            .minByOrNull { kotlin.math.abs(it - now) }
+            .firstOrNull { it >= now && it <= now + 3 * 3600_000L }
     }
 
     /** 도착하면 이번 이동의 고정 계획을 끝냄 (다음 이동은 새 계획) */

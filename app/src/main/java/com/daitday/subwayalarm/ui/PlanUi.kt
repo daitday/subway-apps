@@ -226,6 +226,9 @@ internal fun WalkDialog(
 // ======================= 시간 계획 =======================
 
 /** 시간 계획 계산 결과 (현황판과 시간 계획 화면이 같은 값을 쓰도록 한 곳에서 계산) */
+/** 나서야 할 시각 뒤 이 안의 '나설 수 있는 시각'만 반영 (그보다 멀면 다른 때의 값으로 보고 무시) */
+const val READY_WINDOW_MIN = 180
+
 data class TimeCalc(
     val byArrival: Boolean,
     val buffer: Int,
@@ -285,7 +288,8 @@ fun timePlanCalc(ctx: android.content.Context, vm: AppViewModel, built: BuiltPla
         var d = vm.planReady + vm.planReadyDelay - (startGuard.hour * 60 + startGuard.minute)
         if (d > 720) d -= 1440
         if (d < -720) d += 1440
-        d.coerceAtLeast(0)
+        // 나서야 할 시각 뒤 3시간 안의 값만 '나설 수 있는 시각'으로 인정 (아침 경로에 남은 퇴근 18:30 같은 값은 무시)
+        if (d > READY_WINDOW_MIN) 0 else d.coerceAtLeast(0)
     } else 0
     val start: LocalTime = startGuard.plusMinutes(readyLate.toLong())
     val arrive = start.plusSeconds(total.toLong())
