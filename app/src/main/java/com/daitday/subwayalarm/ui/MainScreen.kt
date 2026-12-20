@@ -613,9 +613,10 @@ private fun ScheduleLine(t: TrackingSnapshot) {
         fun hm(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalTime().let { "%02d:%02d".format(it.hour, it.minute) }
         val left = ((eta - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0)
         Text("도착 예정 ${hm(eta)} · 🎯 목표 ${hm(plan)} · 남은 시간 ${left}분", fontSize = 13.sp, color = AppColors.TextSecondary)
-        // 🏢 퇴근형: 목표는 그대로 두고, 퇴근 시각 때문에 생기는 차이를 따로 설명
-        if (t.fixedLateMin > 0 && t.fixedReadyMs != null) Text(
-            "🏢 ${hm(t.fixedReadyMs)}에 나설 수 있어서 가장 빨라도 ${hm(plan + t.fixedLateMin * 60_000L)} 도착 · 🎯 목표보다 ${t.fixedLateMin}분 늦어요 (계획보다 늦음은 이 시각 기준)",
+        // 🏢 나설 시각이 정해져 더 당길 수 없을 때: 허용되는 만큼만 여유를 두고 목표를 맞춘 걸 설명
+        if (t.fixedReadyMs != null && (t.fixedLateMin > 0 || t.bufferGotMin < t.bufferWantMin)) Text(
+            if (t.fixedLateMin > 0) "🏢 ${hm(t.fixedReadyMs)}보다 일찍 나설 수 없어서 가장 빨라도 ${hm(plan + t.fixedLateMin * 60_000L)} 도착 · 약속에 ${t.fixedLateMin}분 늦어요"
+            else "🏢 ${hm(t.fixedReadyMs)}보다 일찍 나설 수 없어서 여유 ${t.bufferWantMin}분 중 ${t.bufferGotMin}분만 가능 · 🎯 목표를 ${hm(plan)}로 맞췄어요",
             fontSize = 13.sp, color = Color(0xFFFFC947),
         )
     }
@@ -760,7 +761,7 @@ private fun StatusBoard(
                         }
                         Text(
                             (if (c.readyLate > 0) "🚪 ${hm(c.start)}에 나서요" else "🚪 ${hm(c.start)}까지 나서기") +
-                                (if (c.readyLate > 0) " · 🏁 ${hm(c.arrive)} 도착 예상" else " · 🎯 ${hm(c.arriveGoal)} 도착"),
+                                " · 🎯 ${hm(c.arrive)} 도착" + (if (c.readyLate > 0) " (여유 ${(c.buffer - c.readyLate).coerceAtLeast(0)}/${c.buffer}분)" else ""),
                             fontSize = 16.sp, fontWeight = FontWeight.Bold,
                         )
                         Text(

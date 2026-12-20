@@ -90,6 +90,57 @@ class StationTracker(
      * 이걸 안 빼면 다음 역이 확인될 때까지 도착 예정이 시간 흐르는 만큼 계속 늦어져요(재시작하면 돌아오던 문제).
      * 계획 구간 시간의 90%까지만 빼서, 그보다 오래 걸리면(정체·대기) 그만큼은 실제로 늦어지는 것으로 봐요.
      */
+    // ---------------- 🧭 경로 이탈 ----------------
+    private var offCount = 0
+    private var offSince = 0L
+    /** 관리자·로그용: 마지막 이탈 판단 */
+    var offRouteNote = ""
+        private set
+
+    /**
+     * 경로를 벗어났는지 (다른 역·다른 방향·다른 버스를 탐).
+     * 출발이 확인된 뒤(경로 위에서 한 번이라도 가까이 잡힌 뒤), 정확한 GPS(100m 이내)가
+     *  - 경로선(정류장·역을 이은 선)에서 멀리 떨어졌거나 (버스 400m · 걷기 600m · 지하철 1.2km + 오차)
+     *  - 이미 지난 역·정류장(2곳 이상 뒤) 바로 옆에 있으면 (반대 방향)
+     * 3번 연속, 90초 넘게 이어질 때 true.
+     */
+    fun checkOffRoute(lat: Double, lon: Double, accuracy: Float, nowMs: Long): Boolean {
+        if (awaitingFirstFix || firstSeen.isEmpty() || accuracy > 100f || currentIndex >= lastIndex) { offCount = 0; return false }
+        val cosLat = Math.cos(Math.toRadians(lat))
+        fun xy(la: Double, lo: Double) = Pair((lo - lon) * 111_320.0 * cosLat, (la - lat) * 110_540.0)
+        var best = Double.MAX_VALUE
+        var bestSeg = 0
+        for (i in 0 until lastIndex) {
+            val (ax, ay) = xy(route.stops[i].station.lat, route.stops[i].station.lon)
+            val (bx, by) = xy(route.stops[i + 1].station.lat, route.stops[i + 1].station.lon)
+            val dx = bx - ax; val dy = by - ay
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 <= 0.0) 0.0 else (-(ax * dx + ay * dy) / len2).coerceIn(0.0, 1.0)
+            val px = ax + t * dx; val py = ay + t * dy
+            val d = Math.sqrt(px * px + py * py)
+            if (d < best) { best = d; bestSeg = i }
+        }
+        val a = route.stops[bestSeg].station; val b = route.stops[bestSeg + 1].station
+        val limit = when {
+            route.isWalk(bestSeg) -> 600.0
+            a.isBus && b.isBus -> 400.0
+            else -> 1200.0
+        } + accuracy
+        // 반대 방향: 확인된 곳보다 2곳 이상 뒤의 역·정류장 바로 옆
+        val behind = (0 until (confirmedIndex - 1).coerceAtLeast(0)).firstOrNull { i ->
+            val s = route.stops[i].station
+            val (x, y) = xy(s.lat, s.lon)
+            Math.sqrt(x * x + y * y) < (if (s.isBus) 120.0 else 300.0)
+        }
+        val off = best > limit || behind != null
+        if (!off) { offCount = 0; return false }
+        if (offCount == 0) offSince = nowMs
+        offCount++
+        offRouteNote = if (behind != null) "지난 곳(${route.stops[behind].station.name}) 옆 · 반대 방향"
+        else "경로선에서 ${best.toInt()}m (허용 ${limit.toInt()}m, ${a.name}→${b.name} 구간)"
+        return offCount >= 3 && nowMs - offSince >= 90_000L
+    }
+
     /** 마지막 지점에 닿은 시각(확인 또는 시간 추정, elapsedRealtime) — 아직이면 null */
     val reachedLastAt: Long? get() = if (!awaitingFirstFix && currentIndex >= lastIndex) currentAt else null
 

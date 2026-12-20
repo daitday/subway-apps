@@ -87,6 +87,11 @@ class TrackingService : Service() {
             if (loc.accuracy < 300) { lastLat = loc.latitude; lastLon = loc.longitude; lastLocAt = now }
             val before = t.currentIndex
             var changed = t.onLocation(loc.latitude, loc.longitude, loc.accuracy, now)
+            // 🧭 경로 이탈(다른 역·반대 방향·다른 버스) → 추적 중단 + 이번 이동 기록은 모두 버림
+            if (!changed && t.checkOffRoute(loc.latitude, loc.longitude, loc.accuracy, now)) {
+                abandonTrip(t.offRouteNote)
+                return
+            }
             if (changed) log("GPS 확인: ${route?.stops?.getOrNull(t.currentIndex)?.station?.name}(#${t.currentIndex}, 전 #$before) 정확도 ${loc.accuracy.toInt()}m")
             // 버스: 경로를 따라 시속 15km 이상으로 움직이면 탑승으로 봄 (버튼 없이)
             if (loc.hasSpeed() && loc.speed >= BUS_BOARD_SPEED_MS && loc.accuracy < 100 && nearUpcomingBusStop(loc.latitude, loc.longitude)) {
@@ -217,12 +222,14 @@ class TrackingService : Service() {
         tripApplied = intent.getIntExtra(EXTRA_APPLIED, 0)
         autoStarted = intent.getBooleanExtra(EXTRA_AUTO, false)
         autoStartedAt = System.currentTimeMillis()
-        if (!autoStarted) prefs.recordLeave()
+        tripLeaveAt = 0L
+        if (!autoStarted) { tripLeaveAt = System.currentTimeMillis(); prefs.recordLeave(tripLeaveAt) }
         Voice.warmUp(this)
         setupSchedule(b, overrides, waits)
         MorningCoach.stop(this, "추적 시작 (출발)")
         firedAlerts.clear()
         estAlertAt.clear()
+        tripBoardLog = null
         finalReachedAt = null
         log(
             "추적 시작: '${intent.getStringExtra(EXTRA_NAME).orEmpty()}' favId=${intent.getLongExtra(EXTRA_FAV, -1)} 자동=${intent.getBooleanExtra(EXTRA_AUTO, false)} " +
@@ -315,6 +322,7 @@ class TrackingService : Service() {
         recordedBoardAt = at
         val wall = System.currentTimeMillis() - (SystemClock.elapsedRealtime() - at)
         BoardLog.record(this, boardKey, wall, t.watchedBoardInferred)
+        tripBoardLog = boardKey to wall
         runCatching { DepartureAlarm.schedule(this) }
     }
 
@@ -491,7 +499,12 @@ class TrackingService : Service() {
         fixedReadyWall = null
         readyWallFor(now)?.let { rw ->
             fixedReadyWall = rw
-            if (fixedArrival - total < rw) baseline = rw + total
+            val earliest = rw + total
+            if (earliest > fixedArrival) {
+                baseline = earliest
+                // 약속과 목표는 같은 기준: 여유(약속 − N분)를 다 못 지키면 허용되는 만큼만 → 목표 = 가장 빠른 도착(약속을 넘지 않는 선)
+                plannedArrivalWall = appointment?.let { minOf(earliest, it) } ?: earliest
+            }
         }
         baselineArrivalWall = baseline
         plannedStartWall = baseline - total
@@ -568,7 +581,9 @@ class TrackingService : Service() {
         val eta = if (deltaMs != null) baselineArrivalWall + deltaMs else baselineArrivalWall
         val slack = appointmentWall?.let { ((it - eta) / 1000).toInt() }
         TrackingState.update { it.copy(scheduleDeltaSec = deltaMs?.let { d -> (d / 1000).toInt() }, slackSec = slack, etaWallMs = eta, plannedArrivalMs = plannedArrivalWall,
-                fixedLateMin = ((baselineArrivalWall - plannedArrivalWall) / 60_000L).toInt().coerceAtLeast(0), fixedReadyMs = fixedReadyWall) }
+                fixedLateMin = ((baselineArrivalWall - plannedArrivalWall) / 60_000L).toInt().coerceAtLeast(0), fixedReadyMs = fixedReadyWall,
+                bufferWantMin = if (appointmentWall != null) prefs.bufferMinutes else 0,
+                bufferGotMin = appointmentWall?.let { ((it - plannedArrivalWall) / 60_000L).toInt().coerceAtLeast(0) } ?: 0) }
         // 마지막 역(추정 포함)에 닿은 뒤로는 '늦어지고 있어요' 알림·진동을 하지 않음
         if (deltaMs == null || t.remaining == 0) return
         // 🏢 퇴근형: 아직 안 나섰으면 재촉하지 않고, 퇴근 시각 10분 뒤에 한 번만 '지금 나서면 몇 시 도착'
@@ -786,6 +801,25 @@ class TrackingService : Service() {
             delay(ARRIVAL_HOLD_MS)
             if (route == null) { ServiceCompat.stopForeground(this@TrackingService, ServiceCompat.STOP_FOREGROUND_REMOVE); stopSelf() }
         }
+    }
+
+    /** 이번 이동 중 남긴 기록 (경로를 벗어나면 되돌림) */
+    private var tripBoardLog: Pair<String, Long>? = null
+    private var tripLeaveAt = 0L
+
+    /** 🧭 경로를 벗어남: 알리고, 이번 이동의 기록을 하나도 남기지 않고 추적을 멈춤 */
+    private fun abandonTrip(why: String) {
+        log("경로 이탈 → 추적 중단·기록 폐기 ($why)")
+        tripBoardLog?.let { (k, at) -> BoardLog.removeDay(this, k, at) }
+        if (tripLeaveAt > 0) prefs.undoLeave(tripLeaveAt)
+        prefs.tripBaseline = null
+        tripFavId = -1L
+        Notifications.schedule(
+            this, "🧭 경로를 벗어났어요",
+            "${route?.let { "'${prefs.favorites().firstOrNull { f -> f.id == TrackingState.state.value.favId }?.title ?: "${it.from.name}→${it.to.name}"}'" } ?: "경로"}에서 벗어나 추적을 멈췄어요. " +
+                "이번 이동은 정확하지 않아서 기록(도착·구간 시간·출발 습관·학습)을 남기지 않았어요. 다시 경로로 가면 [바로 시작]을 눌러 주세요.",
+        )
+        stopTracking()
     }
 
     private fun stopTracking() {

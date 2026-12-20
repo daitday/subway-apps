@@ -64,6 +64,16 @@ object BoardLog {
         sp(context).edit().putString(PREF, o.toString()).apply()
     }
 
+    /** 그날 기록 지우기 (경로를 벗어나 이번 이동을 버릴 때) */
+    fun removeDay(context: Context, key: String, epochMs: Long) {
+        if (key.isEmpty()) return
+        val day = Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
+        val list = samples(context, key).filterNot { it.day == day }
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject().put("d", it.day).put("m", it.minute).put("we", it.weekend).put("inf", it.inferred)) }
+        sp(context).edit().putString(PREF, all(context).put(key, arr).toString()).apply()
+    }
+
     fun keys(context: Context): List<String> = all(context).keys().asSequence().toList()
 
     fun clear(context: Context, key: String) {

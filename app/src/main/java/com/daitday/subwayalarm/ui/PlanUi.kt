@@ -387,15 +387,17 @@ fun TimePlanner(vm: AppViewModel, built: BuiltPlan) {
                 val left = java.time.Duration.between(now, start).toMinutes()
                 val place = com.daitday.subwayalarm.data.Place.of(vm.planPlace)
                 if (readyLate > 0) {
+                    // 약속 = 목표의 기준. 나설 수 있는 시각 때문에 여유를 다 못 지키면 '허용되는 만큼만' 여유를 두고 목표를 맞춤
                     val spare = buffer - readyLate
+                    val appt = hhmm(arriveGoal.plusMinutes(buffer.toLong()))
                     Text(
-                        "🏁 ${hhmm(arrive)} 도착 예상 · 🎯 목표 ${hhmm(arriveGoal)}보다 ${readyLate}분 늦음",
-                        fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB74D),
+                        if (spare >= 0) "🎯 ${hhmm(arrive)} 도착 목표 (약속 $appt · 여유 ${buffer}분 중 ${spare}분만 가능)"
+                        else "🚨 가장 빨라도 ${hhmm(arrive)} 도착 · 약속 $appt 에 ${-spare}분 늦어요",
+                        fontSize = 15.sp, fontWeight = FontWeight.Bold, color = if (spare >= 0) Color(0xFFFFB74D) else Color(0xFFFF8A80),
                     )
                     Text(
-                        if (spare >= 0) "📍 약속 ${hhmm(arriveGoal.plusMinutes(buffer.toLong()))}에는 ${spare}분 전 도착"
-                        else "🚨 약속 ${hhmm(arriveGoal.plusMinutes(buffer.toLong()))}에 ${-spare}분 늦어요",
-                        fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (spare >= 0) AppColors.TextSecondary else Color(0xFFFF8A80),
+                        "${hhmm(start)}보다 일찍 나설 수 없어서 더 당길 수 없어요 · 그 안에서 가장 빨리 도착하게 맞췄어요",
+                        fontSize = 13.sp, color = AppColors.TextSecondary,
                     )
                 } else Text(
                     "🎯 ${hhmm(arrive)} 도착 목표" + (if (buffer > 0) " (약속 ${buffer}분 전" + (place?.let { " · ${it.emoji} ${it.name}" } ?: "") + ")" else ""),

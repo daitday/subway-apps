@@ -43,6 +43,9 @@ data class TrackingSnapshot(
     val fixedLateMin: Int = 0,
     /** 🏢 퇴근형: 나설 수 있는 시각 (벽시계 ms) */
     val fixedReadyMs: Long? = null,
+    /** 원한 여유(약속 − 분) / 실제로 둘 수 있는 여유 */
+    val bufferWantMin: Int = 0,
+    val bufferGotMin: Int = 0,
 )
 
 /** 서비스와 화면이 함께 보는 추적 상태 */

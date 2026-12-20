@@ -282,6 +282,13 @@ class Prefs(context: Context) {
     }
 
     /** 집을 나선 시각 (추적 시작). 3시간 안에 일어난 기록이 있을 때만 짝지음 */
+    /** recordLeave 되돌리기 (경로를 벗어나 이번 이동을 버릴 때) */
+    fun undoLeave(at: Long) {
+        val list = prepLogRaw()
+        val last = list.lastOrNull() ?: return
+        if (last[1] == at) { last[1] = 0L; savePrepLog(list) }
+    }
+
     fun recordLeave(now: Long = System.currentTimeMillis()) {
         val list = prepLogRaw()
         val last = list.lastOrNull() ?: return
