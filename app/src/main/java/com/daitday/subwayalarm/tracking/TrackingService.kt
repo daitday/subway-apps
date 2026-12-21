@@ -507,12 +507,28 @@ class TrackingService : Service() {
             }
         }
         baselineArrivalWall = baseline
+        originalGoalWall = fixedArrival
+        plannedTotalMs = total
         plannedStartWall = baseline - total
         appointmentWall = appointment
         // 계획상 탈 시각: 처음 정한 값 유지 (경로가 바뀌면 고정 도착에서 거꾸로)
         plannedBoardWall = if (saved != null && saved[1] == fixedArrival) saved[2] else plannedStartWall + preBoard
         prefs.tripBaseline = longArrayOf(saved?.get(0) ?: now, fixedArrival, plannedBoardWall, appointment ?: 0L, 0L)
         lastNotifiedMin = null
+    }
+
+    /** 원래 🎯 목표(약속 − 여유)와 계획 소요 — 퇴근형 제약을 풀 때 되돌림 */
+    private var originalGoalWall = 0L
+    private var plannedTotalMs = 0L
+
+    /** 위치로 잰 실제 나선 시각 (벽시계 ms, 모르면 null) */
+    private fun departEstimate(t: StationTracker): Long? {
+        val b = built ?: return null
+        val ov = legs()
+        val firstRideEnd = b.items.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE }?.end ?: 0
+        val (i, el) = t.firstSeen.filterKeys { it <= firstRideEnd }.minByOrNull { it.key }?.toPair() ?: return null
+        val before = b.homeWalkSeconds(ov) + (b.remainingSeconds(0, ov) - b.remainingSeconds(i, ov)).coerceAtLeast(0)
+        return System.currentTimeMillis() - (SystemClock.elapsedRealtime() - el) - before * 1000L
     }
 
     /** 🏢 퇴근형이면 이번 퇴근의 '나설 수 있는 시각'(벽시계 ms) */
@@ -574,6 +590,21 @@ class TrackingService : Service() {
         val now = System.currentTimeMillis()
         val remainSec = liveRemain(t)
         if (remainSec != TrackingState.state.value.remainingSec) TrackingState.update { it.copy(remainingSec = remainSec) }
+        // 🏢 퇴근형인데 실제로는 '나설 수 있는 시각'보다 일찍 나섰으면 그 제약은 의미 없음
+        //   → 원래 🎯 목표 기준으로 판단 (예: 18:50 기준 '가장 빨라도 20:15·계획보다 17분 빠름' 대신 목표 20:00 대비 2분 빠름)
+        fixedReadyWall?.let { rw ->
+            if (!t.awaitingFirstFix) {
+                val dep = departEstimate(t) ?: now.takeIf { it < rw }
+                if (dep != null && dep < rw - 60_000L) {
+                    log("퇴근형: ${hhmm(dep)}에 이미 출발(나설 수 있는 시각 ${hhmm(rw)}보다 일찍) → 원래 목표 ${hhmm(originalGoalWall)} 기준")
+                    fixedReadyWall = null
+                    plannedArrivalWall = originalGoalWall
+                    baselineArrivalWall = originalGoalWall
+                    plannedStartWall = originalGoalWall - plannedTotalMs
+                    lastNotifiedMin = null
+                }
+            }
+        }
         val deltaMs: Long? = if (t.awaitingFirstFix) {
             // 다시 시작한 경우엔 이미 타고 있을 수 있어 위치 확인 전까지 판단하지 않음
             if (resumed) null else (now - plannedBoardWall).takeIf { it > 0 }
