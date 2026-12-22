@@ -36,6 +36,8 @@ object DepartureAlarm {
     const val STAGE_WEATHER_EVE = 6
     /** 준비 단계 i 시작 = STAGE_STEP_BASE + i */
     const val STAGE_STEP_BASE = 20
+    /** 🛏 하차 알람 (내릴 곳 도착: 끌 때까지 울림) */
+    const val STAGE_ALIGHT = 9
     private const val MAX_STEPS = 10
     const val ACTION_SNOOZE = "com.daitday.subwayalarm.SNOOZE"
     const val ACTION_WOKE = "com.daitday.subwayalarm.WOKE"
@@ -57,6 +59,7 @@ object DepartureAlarm {
         stage == STAGE_RESCHEDULE -> "다음회차예약"
         stage == STAGE_WEATHER -> "날씨확인"
         stage == STAGE_WEATHER_EVE -> "전날날씨"
+        stage == STAGE_ALIGHT -> "하차"
         stage >= STAGE_STEP_BASE -> "준비${stage - STAGE_STEP_BASE + 1}"
         else -> "?$stage"
     }

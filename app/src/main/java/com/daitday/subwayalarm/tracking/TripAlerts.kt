@@ -30,30 +30,42 @@ object TripAlerts {
 
     fun oneBefore(context: Context, target: String, unit: String, current: String, est: String, sound: Boolean) {
         Notifications.alert(context, "다음 ${unit}은 ${target}입니다$est", "내릴 준비를 하세요 (현재 $current$est)", arrival = false)
-        announce(context, sound, "다음 ${unit}은 ${place(target, unit)}입니다. 내릴 준비를 하세요.")
-    }
-
-    /** 최종 목적지 도착: 음성으로 알린 뒤 진동 10회(약 12초) 울리는 도착 알람 */
-    fun arrived(context: Context, target: String, sound: Boolean, unit: String = "역") {
-        Notifications.alert(context, "$target 도착!", "지금 내리세요. 알림을 눌러 알람을 끌 수 있어요.", arrival = true)
+        // 🛏 잠들었을 수 있으니 말로 알린 뒤 알람음·진동을 짧게(약 8초) 더
+        val gen = AlarmPlayer.generation
         if (voiceOn(context, sound)) {
             AlarmPlayer.short(context, false)
-            val gen = AlarmPlayer.generation
             Voice.speak(
-                context, "${place(target, unit)}에 도착했습니다. 지금 내리세요.",
-                // 말하는 동안 알림을 지우거나 끄기를 눌렀으면 알람을 다시 울리지 않음
-                onDone = { if (AlarmPlayer.generation == gen) AlarmPlayer.arrival(context, sound) },
+                context, "다음 ${unit}은 ${place(target, unit)}입니다. 내릴 준비를 하세요.",
+                onDone = { if (AlarmPlayer.generation == gen) AlarmPlayer.arrival(context, sound, maxMs = 8_000L) },
             )
-        } else AlarmPlayer.arrival(context, sound)
+        } else AlarmPlayer.arrival(context, sound, maxMs = 8_000L)
+    }
+
+    /**
+     * 🛏 하차 알람: 화면을 깨우는 전체 화면 알람으로, [끄기]를 누르거나 알림을 밀 때까지 울림
+     * (3분씩 최대 3번). 잠들어 종착역을 지나치지 않게.
+     */
+    fun alightAlarm(context: Context, title: String, text: String, speech: String, sound: Boolean) {
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "하차 알람: $title")
+        AlarmRingService.start(
+            context, alarmId = -9L, stage = DepartureAlarm.STAGE_ALIGHT, leaveAt = 0L, title = title, text = text,
+            sound = null, speech = if (voiceOn(context, sound)) speech else null, loud = sound,
+        )
+    }
+
+    /** 최종 목적지 도착: 끌 때까지 울리는 🛏 하차 알람 */
+    fun arrived(context: Context, target: String, sound: Boolean, unit: String = "역") {
+        alightAlarm(context, "🛏 $target 도착! 지금 내리세요", "[끄기]를 누르거나 알림을 밀면 멈춰요", "${place(target, unit)}에 도착했습니다. 지금 내리세요.", sound)
     }
 
     /** 시간으로만 도착을 추정했을 때(GPS 미확인): 확인 요청 */
     fun estimatedArrival(context: Context, target: String, sound: Boolean, unit: String = "역") {
-        Notifications.alert(
-            context, "곧 $target 도착 예정",
-            "GPS 신호가 약해서 시간으로 계산했어요. 안내 방송·역 이름을 확인하고 내리세요.", arrival = false,
+        // GPS 없이 시간으로만 추정해도, 잠들어 지나치지 않게 끌 때까지 울림
+        alightAlarm(
+            context, "🛏 곧 $target · 내릴 준비하세요",
+            "GPS가 약해 시간으로 계산했어요. 안내 방송·역 이름을 확인하고 내리세요. [끄기]로 멈춰요",
+            "곧 ${place(target, unit)}입니다. 안내 방송을 확인하고 내리세요.", sound,
         )
-        announce(context, sound, "곧 ${place(target, unit)}입니다. 안내 방송을 확인하고 내리세요.")
     }
 
     /** 갈아탈 곳에서 내리기·환승 안내 */

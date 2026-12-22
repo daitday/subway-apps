@@ -63,6 +63,11 @@
             android:name=".tracking.MorningCoachReceiver"
             android:exported="false" />
 
+        <!-- 🛰 출발 자동 인식 (출발지 위치 감지 영역) -->
+        <receiver
+            android:name=".tracking.DepartureGeofenceReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".tracking.ActivityTransitionReceiver"
             android:exported="false" />

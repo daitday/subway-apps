@@ -467,6 +467,14 @@ class TrackingService : Service() {
 
         var arrival: Long? = null
         var appointment: Long? = null
+        // ⏰ 도착 시각이 없는 경로(퇴근·귀가)는 🛏 하차 지킴이만: 계획·목표 비교를 하지 않음
+        tripDeadline = prefs.favorites().firstOrNull { it.id == tripFavId }?.hasDeadline() ?: (prefs.planByArrival && minute >= 0)
+        if (!tripDeadline) {
+            appointmentWall = null; plannedArrivalWall = 0L; baselineArrivalWall = 0L; fixedReadyWall = null
+            plannedStartWall = now
+            log("하차 지킴이 모드 (도착 시각 없는 경로): 목표 비교 없이 내릴 곳 알림만")
+            return
+        }
         // 1) 약속 기준: 가장 가까운 약속(1시간 지난 것 ~ 5시간 뒤) = 고정
         if (prefs.planByArrival && minute >= 0) {
             val today = java.time.LocalDate.now()
@@ -516,6 +524,9 @@ class TrackingService : Service() {
         prefs.tripBaseline = longArrayOf(saved?.get(0) ?: now, fixedArrival, plannedBoardWall, appointment ?: 0L, 0L)
         lastNotifiedMin = null
     }
+
+    /** ⏰ 이번 이동이 도착 시각이 있는 경로인지 (false = 🛏 하차 지킴이만) */
+    private var tripDeadline = true
 
     /** 원래 🎯 목표(약속 − 여유)와 계획 소요 — 퇴근형 제약을 풀 때 되돌림 */
     private var originalGoalWall = 0L
@@ -708,7 +719,9 @@ class TrackingService : Service() {
 
     /** 🤖 도착하면 '🎯 목표보다 몇 분 늦었/빨랐는지'를 그 경로의 예측 학습 데이터로 기록 */
     private fun recordTripOutcome() {
-        if (tripFavId < 0 || appointmentWall == null || plannedArrivalWall == 0L) return
+        if (tripFavId < 0) return
+        if (!tripDeadline) { recordSegmentsOnly(); return }
+        if (appointmentWall == null || plannedArrivalWall == 0L) return
         val now = System.currentTimeMillis()
         val nowEl = SystemClock.elapsedRealtime()
         fun wall(el: Long) = now - (nowEl - el)
@@ -816,6 +829,41 @@ class TrackingService : Service() {
             )
         }
         runCatching { DepartureAlarm.schedule(this) }   // 내일 알람부터 바로 반영
+    }
+
+    /** 🛏 하차 지킴이(도착 시각 없는 경로): 구간 시간만 배워서 도착 예정 정확도에 씀 (지각 판단·조건·출발 습관 없음) */
+    private fun recordSegmentsOnly() {
+        val b = built ?: return
+        val t = tracker ?: return
+        val r0 = route ?: return
+        val ov = legs()
+        val times = t.firstSeen.toMutableMap()
+        if (finalReachedAt != null && estAlertAt["leg${r0.stops.lastIndex}"] == null) times.putIfAbsent(r0.stops.lastIndex, finalReachedAt!!)
+        val segs = mutableListOf<com.daitday.subwayalarm.data.Predictor.Seg>()
+        b.items.forEachIndexed { i, item ->
+            if (item.kind != com.daitday.subwayalarm.data.TimeItem.Kind.RIDE) return@forEachIndexed
+            val s0 = times[item.start] ?: return@forEachIndexed
+            val e0 = times[item.end] ?: return@forEachIndexed
+            if (e0 <= s0) return@forEachIndexed
+            val waitItem = b.items.getOrNull(i - 1)?.takeIf { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.WAIT }
+            val pw = waitItem?.let { b.itemSeconds(it, ov) } ?: 0
+            val pr = b.itemSeconds(item, ov)
+            segs += com.daitday.subwayalarm.data.Predictor.Seg(
+                item.key, "${item.label} ${item.detail.substringBefore(" ·")}".trim().take(40), waitItem?.key.orEmpty(),
+                Math.round((pw + pr) / 60.0).toInt(), Math.round((e0 - s0) / 60_000.0).toInt(), Math.round(pw / 60.0).toInt(),
+            )
+        }
+        if (segs.isEmpty()) return
+        val today = java.time.LocalDate.now()
+        log("하차 지킴이 기록: 구간 ${segs.joinToString { "${it.label} ${it.planned}→${it.actual}" }}")
+        com.daitday.subwayalarm.data.Predictor.record(
+            this, tripFavId,
+            com.daitday.subwayalarm.data.Predictor.Trip(today.toEpochDay(), today.dayOfWeek.value, "", 0, 0, 0, segs, -1, -1),
+        )
+        com.daitday.subwayalarm.data.Calibrator.run(
+            this, tripFavId, prefs.legMinutes(),
+            rideDefault = { key -> b.items.firstOrNull { it.key == key }?.let { Math.round(b.itemSeconds(it, emptyMap()) / 60.0).toInt() } },
+        )
     }
 
     private fun finishAfterArrival() {

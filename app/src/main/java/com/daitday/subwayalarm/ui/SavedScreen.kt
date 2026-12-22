@@ -472,7 +472,7 @@ private fun SavedRow(
                 ).joinToString(" · ")
                 Text(meta, fontSize = 12.sp, color = AppColors.TextSecondary)
                 if (auto != null) Text(
-                    "🛰 자동 추적 · ${auto.repeatText()} ${com.daitday.subwayalarm.data.AlarmItem.hhmm(com.daitday.subwayalarm.tracking.AutoTrack.startMinute(auto))} 시작",
+                    "🛰 출발 자동 인식 · ${auto.repeatText()} · 출발지에 가면 시작 (평소 ${com.daitday.subwayalarm.data.AlarmItem.hhmm(if (auto.readyMinute >= 0) auto.readyMinute else auto.leaveMinute)} 앞뒤 3시간)",
                     fontSize = 12.sp, color = AppColors.Accent, fontWeight = FontWeight.Bold,
                 )
                 else if (selecting && fav.targetMinute == null) Text("약속 시각이 없어 자동 추적을 못 해요", fontSize = 12.sp, color = Color(0xFFFFB74D))

@@ -125,6 +125,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         creatingRoute = false
     }
 
+    /** ⏰ 지금 경로가 도착 시각이 있는 경로인지 (저장 안 한 경로는 약속 기준이면 있음) */
+    val hasDeadline: Boolean get() = favoriteForCurrent()?.hasDeadline() ?: planByArrival
+
+    fun setDeadline(on: Boolean) {
+        val f = favoriteForCurrent() ?: return
+        saveFavorite(f.copy(deadline = on))
+        rescheduleDeparture()
+        message = if (on) "⏰ '${f.title}': 도착 시각 기준 지각 방지까지 해요" else "🛏 '${f.title}': 하차 지킴이만 (언제 타도 내릴 곳 전에 깨워요)"
+    }
+
     /** 💾 고른 저장 경로에 지금 내 경로(편집본 포함)를 덮어쓰기 — 이름·알람·약속 시각은 그대로 */
     fun saveCurrentInto(id: Long) {
         val p = draft ?: plan
@@ -1153,7 +1163,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         for (i in items.indices) for (j in i + 1 until items.size) {
             val a = items[i]; val b = items[j]
             val ra = range(a); val rb = range(b)
-            if (ra.first <= rb.last && rb.first <= ra.last) {
+            // 위치로 시작하니 같은 출발지(첫 승차 정류장·역)만 아니면 함께 켜도 됨
+            val fa = favorites.firstOrNull { it.id == a.favoriteId }?.effectivePlan()?.build(data)?.route?.stops?.firstOrNull()?.station?.id
+            val fb = favorites.firstOrNull { it.id == b.favoriteId }?.effectivePlan()?.build(data)?.route?.stops?.firstOrNull()?.station?.id
+            if (fa != null && fa == fb && ra.first <= rb.last && rb.first <= ra.last) {
                 fun t(m: Int) = com.daitday.subwayalarm.data.AlarmItem.hhmm(Math.floorMod(m, 24 * 60))
                 return "'${a.name}'(${t(ra.first)}~${t(ra.last)})과 '${b.name}'(${t(rb.first)}~${t(rb.last)})의 계획 시간이 겹쳐요. 한 번에 하나만 추적할 수 있어서 둘 중 하나만 골라 주세요."
             }

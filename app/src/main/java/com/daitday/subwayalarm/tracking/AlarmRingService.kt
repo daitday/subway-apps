@@ -104,6 +104,20 @@ class AlarmRingService : Service() {
                     DepartureAlarm.snooze(this, alarmId, leaveAt, snoozeCount, auto = true)
                 }
             }, ringMs)
+        } else if (stage == DepartureAlarm.STAGE_ALIGHT) {
+            // 🛏 하차 알람: 끌 때까지 — 3분씩, 20초 쉬고 다시, 최대 3번(약 10분)
+            val loud = intent.getBooleanExtra(EXTRA_LOUD, true)
+            handler.removeCallbacksAndMessages(null)
+            fun ring(n: Int) {
+                AlarmPlayer.arrival(this, sound = loud, maxMs = ALIGHT_RING_MS)
+                if (n < 3) handler.postDelayed({
+                    com.daitday.subwayalarm.data.AppLog.i(this, "알람", "하차 알람 응답 없음 → 다시 울림 ${n + 1}/3")
+                    ring(n + 1)
+                }, ALIGHT_RING_MS + 20_000L)
+                else handler.postDelayed({ stopSelfNow() }, ALIGHT_RING_MS + 1_000L)
+            }
+            // 먼저 말로(무음 모드에서도 들리게 알람 소리 크기로) 알린 뒤 울림
+            if (speech != null) Voice.speak(this, speech, onDone = { ring(1) }, alarm = true) else ring(1)
         } else AlarmPlayer.arrival(this, sound = true, maxMs = 60_000L)
         return START_NOT_STICKY
     }
@@ -133,6 +147,8 @@ class AlarmRingService : Service() {
         const val EXTRA_TEXT = "text"
         const val EXTRA_SOUND = "sound"
         const val EXTRA_SPEECH = "speech"
+        const val EXTRA_LOUD = "loud"
+        private const val ALIGHT_RING_MS = 3 * 60_000L
         /** 아무도 안 끄면 이만큼 울린 뒤 자동으로 5분 뒤 다시 (mp3가 길어도) */
         private const val RING_WINDOW_MS = 3 * 60_000L
 
@@ -149,7 +165,7 @@ class AlarmRingService : Service() {
 
         fun start(
             context: Context, alarmId: Long, stage: Int, leaveAt: Long, title: String, text: String, sound: String?,
-            snoozeCount: Int = 0, speech: String? = null,
+            snoozeCount: Int = 0, speech: String? = null, loud: Boolean? = null,
         ) {
             val i = Intent(context, AlarmRingService::class.java)
                 .putExtra(EXTRA_ALARM_ID, alarmId).putExtra(EXTRA_STAGE, stage).putExtra(EXTRA_LEAVE_AT, leaveAt)
@@ -157,6 +173,7 @@ class AlarmRingService : Service() {
                 .putExtra(DepartureAlarm.EXTRA_SNOOZE, snoozeCount)
             if (speech != null) i.putExtra(EXTRA_SPEECH, speech)
             if (sound != null) i.putExtra(EXTRA_SOUND, sound)
+            if (loud != null) i.putExtra(EXTRA_LOUD, loud)
             try {
                 ContextCompat.startForegroundService(context, i)
             } catch (_: Exception) {

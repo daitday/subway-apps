@@ -54,6 +54,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -226,7 +227,21 @@ fun MainScreen(
                         modifier = Modifier.fillMaxWidth().background(AppColors.Background, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
-                if (vm.draft == null) GuardList(vm)
+                // ⏰ 도착 시각 있음(지각 방지) / 없음(🛏 하차 지킴이만)
+                if (vm.draft == null && vm.favoriteForCurrent() != null) Row(
+                    Modifier.fillMaxWidth().background(AppColors.Background, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (vm.hasDeadline) "⏰ 도착 시각 있음 · 지각 방지" else "🛏 하차 지킴이만", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (vm.hasDeadline) "출근·약속: 알람·도착 목표·AI 지각 방지까지" else "퇴근·귀가: 언제 타도 내릴 곳 전에 깨워줘요 (목표 비교 없음)",
+                            fontSize = 12.sp, color = AppColors.TextSecondary,
+                        )
+                    }
+                    Switch(checked = vm.hasDeadline, onCheckedChange = { vm.setDeadline(it) }, enabled = !isActive)
+                }
+                if (vm.draft == null && vm.hasDeadline) GuardList(vm)
                 if (vm.draft == null) {
                     var calib by remember { mutableStateOf(false) }
                     TextButton(onClick = { calib = true }) {
@@ -241,7 +256,7 @@ fun MainScreen(
         }
 
         // ---- 시간 계획 (자세히: 접어 두고 필요할 때 펼침) ----
-        if (journey != null && currentIndex == null) {
+        if (journey != null && currentIndex == null && vm.hasDeadline) {
             var openPlan by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
             Row(
                 Modifier
@@ -752,7 +767,13 @@ private fun StatusBoard(
                 }
                 if (journey != null) {
                     val c = timePlanCalc(ctx, vm, built)
-                    if (c.byArrival) {
+                    if (!vm.hasDeadline) {
+                        Text("🛏 하차 지킴이", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "언제 타도 [바로 시작]하면 ${journey.to.name} 2정거장 전부터 알리고, 도착하면 끌 때까지 울려요",
+                            fontSize = 14.sp, color = AppColors.TextSecondary,
+                        )
+                    } else if (c.byArrival) {
                         if (c.boardAt != null && c.firstRide != null) {
                             Text(
                                 "${if (c.firstRide.isBus) "🚌" else "🚇"} ${hm(c.boardAt)} ${c.firstRide.label} 타기",
@@ -794,9 +815,10 @@ private fun StatusBoard(
                 val myAuto = saved?.let { vm.autoTrackFor(it.id) }
                 val nextAuto = vm.nextAutoTrack()
                 when {
-                    myAuto != null -> com.daitday.subwayalarm.tracking.AutoTrack.nextStart(myAuto)?.let { at ->
-                        Text("🛰 자동 추적 예정 · ${dayWord(at.toLocalDate())} ${hm(at.toLocalTime())}에 스스로 시작", fontSize = 14.sp, color = AppColors.Lavender)
-                    }
+                    myAuto != null -> Text(
+                        "🛰 출발 자동 인식 켜짐 · ${journey?.from?.name ?: "출발지"}에 가면 스스로 시작",
+                        fontSize = 14.sp, color = AppColors.Lavender,
+                    )
                     nextAuto != null -> Text(
                         "🛰 다음 자동 추적: '${nextAuto.first}' ${dayWord(nextAuto.second.toLocalDate())} ${hm(nextAuto.second.toLocalTime())}",
                         fontSize = 13.sp, color = AppColors.TextSecondary,
