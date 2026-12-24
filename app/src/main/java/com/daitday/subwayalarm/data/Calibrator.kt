@@ -145,7 +145,7 @@ object Calibrator {
         val trips = Predictor.trips(c, favId)
         val withTotal = trips.filter { plausibleTotal(it) }
         val errs = withTotal.map { (it.actualTotal - it.plannedTotal).toDouble() }
-        val bySeg = trips.flatMap { it.segs }.filter { plausible(it) }.groupBy { it.key }
+        val bySeg = trips.flatMap { it.segs }.let { usable(it) }.groupBy { it.key }
         val segs = bySeg.map { (k, list) ->
             val last = list.takeLast(USE_LAST)
             SegStat(k, last.last().label, last.last().planned, median(last.map { it.actual }), last.size)
@@ -191,7 +191,7 @@ object Calibrator {
         val now = System.currentTimeMillis()
         for (scope in listOf(ALL) + (1..7)) {
             val scoped = if (scope == ALL) trips else trips.filter { it.dow == scope }
-            val bySeg = scoped.flatMap { it.segs }.filter { plausible(it) }.groupBy { it.key }
+            val bySeg = scoped.flatMap { it.segs }.let { usable(it, trips.flatMap { t -> t.segs }) }.groupBy { it.key }
             for ((key, list) in bySeg) {
                 val last = list.takeLast(USE_LAST)
                 // 요일 전용은 그 요일 3번부터. 전체(요일 무관)는 첫 기록부터 조금씩 (아래 w)
@@ -241,7 +241,7 @@ object Calibrator {
         val removed = mutableListOf<String>()
         for ((scope, layer) in l) {
             val scoped = if (scope == ALL) trips else trips.filter { it.dow == scope }
-            val good = scoped.flatMap { it.segs }.filter { plausible(it) }.groupingBy { it.key }.eachCount()
+            val good = scoped.flatMap { it.segs }.let { usable(it, trips.flatMap { t -> t.segs }) }.groupingBy { it.key }.eachCount()
             val need = if (scope == ALL) 1 else MIN_SAMPLES
             layer.keys.filter { (good[it] ?: 0) < need }.forEach { k ->
                 val e = layer.remove(k) ?: return@forEach
@@ -276,6 +276,29 @@ object Calibrator {
      * 측정이 그럴듯한지: 지하철은 시간표대로 다녀서 계획 ±max(5분, 25%) 밖이면 측정 오류(환승 걷기·출구 시간 섞임 등)로 보고 버림.
      * 버스는 정체가 있으니 계획의 0.5배 ~ 2.5배+5분까지.
      */
+    /**
+     * 분석에 쓸 구간 기록: [plausible] + 지하철이 ±25% 밖이어도 '같은 쪽으로 2번 이상, 서로 비슷하게' 반복되면 진짜로 인정.
+     *  (예: 계획보다 매일 10분 넘게 더 걸림 → 측정 오류가 아니라 실제로 그만큼 걸리는 것)
+     * [ref] = 반복 여부를 볼 전체 기록 (보통 그 경로의 모든 이동 기록)
+     */
+    fun usable(segs: List<Predictor.Seg>, ref: List<Predictor.Seg> = segs): List<Predictor.Seg> {
+        val ok = confirmedKeys(ref)
+        return segs.filter { plausible(it) || (it.key in ok && roughlyOk(it)) }
+    }
+
+    private fun roughlyOk(sg: Predictor.Seg) =
+        sg.actual > 0 && sg.planned > 0 && sg.actual >= sg.planned * 0.5 && sg.actual <= sg.planned * 2.0 + 5
+
+    private fun confirmedKeys(ref: List<Predictor.Seg>): Set<String> =
+        ref.filter { it.key.startsWith("subway:") && !plausible(it) && roughlyOk(it) }
+            .groupBy { it.key }
+            .filter { (_, l) ->
+                val last = l.takeLast(3)
+                val sameSide = last.all { it.actual > it.planned } || last.all { it.actual < it.planned }
+                val a = last.map { it.actual }
+                last.size >= 2 && sameSide && (a.max() - a.min()) <= maxOf(5, (a.sorted()[a.size / 2] * 0.25).toInt())
+            }.keys
+
     fun plausible(sg: Predictor.Seg): Boolean {
         if (sg.actual <= 0 || sg.planned <= 0) return false
         return if (sg.key.startsWith("subway:")) kotlin.math.abs(sg.actual - sg.planned) <= maxOf(5.0, sg.planned * 0.25)

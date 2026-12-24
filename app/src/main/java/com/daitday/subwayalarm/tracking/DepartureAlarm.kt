@@ -162,7 +162,20 @@ object DepartureAlarm {
             val baseLeave = nextLeave(a, now.plusMinutes(habit.toLong())) ?: continue
             // 🤖 AI 예측: 이 경로·요일·날씨라면 평소보다 몇 분 일찍 나서야 하는지 (기록 3번부터)
             // + 🤖 요일별 보정(예: 월요일은 버스가 5분 더 걸림)
-            val leave0 = baseLeave.minusMinutes(earlyFor(context, prefs, a, baseLeave.toLocalDate()).toLong())
+            // ⛔ 당기는 건 합쳐서 최대 30분 (조건·예측·보정·출발 습관이 서로 겹쳐 새벽 6시 알람이 되던 문제)
+            val d0 = baseLeave.toLocalDate()
+            val pr = predictFor(context, prefs, a, d0)
+            val cal = a.favoriteId?.let { com.daitday.subwayalarm.data.Calibrator.extraMinFor(context, it, d0.dayOfWeek.value) } ?: 0
+            val gd = a.favoriteId?.let { com.daitday.subwayalarm.data.Guard.extraMin(context, it, d0, weatherKindFor(prefs, it, d0)) } ?: 0
+            val early = (pr + cal + gd).coerceAtMost((MAX_EARLY - habit).coerceAtLeast(0))
+            val totalEarly = early + habit
+            val why = listOfNotNull(
+                gd.takeIf { it > 0 }?.let { "🛡 조건 ${it}분" }, pr.takeIf { it > 0 }?.let { "🤖 예측 ${it}분" },
+                cal.takeIf { it > 0 }?.let { "🤖 구간 보정 ${it}분" }, habit.takeIf { it > 0 }?.let { "🚪 출발 습관 ${it}분" },
+            ).joinToString(" · ") + (if (pr + cal + gd + habit > MAX_EARLY) " (최대 ${MAX_EARLY}분까지만)" else "")
+            context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).edit()
+                .putString("wakeWhy_${a.id}", if (totalEarly >= 10) "평소보다 ${totalEarly}분 일찍: $why" else "").apply()
+            val leave0 = baseLeave.minusMinutes(early.toLong())
             // 🏢 퇴근형: AI 예측·보정·🛡 조건이 더 일찍 나서라고 해도 퇴근 시각(나설 수 있는 시각) 전으로는 당기지 않음
             //   (예: 퇴근 18:30인데 18:28에 '지금 나서세요'가 울리던 문제) → 대신 도착이 그만큼 늦어짐
             // 나서야 할 시각 뒤 3시간 안의 값만 반영 (아침 경로에 남은 퇴근 시각 같은 엉뚱한 값은 무시)
@@ -201,7 +214,7 @@ object DepartureAlarm {
             }
             com.daitday.subwayalarm.data.AppLog.i(
                 context, "알람", "예약 '${a.name.ifBlank { "알람" }}'(id=${a.id}): 나서기 ${leave.toLocalDate()} ${leave.toLocalTime().withNano(0)}" +
-                    " (기본 ${baseLeave.toLocalTime().withNano(0)}${if (habit > 0) ", 출발 습관 알람 ${habit}분 먼저" else ""}) · " +
+                    " (기본 ${baseLeave.toLocalTime().withNano(0)}${if (habit > 0) ", 출발 습관 알람 ${habit}분 먼저" else ""}${if (totalEarly > 0) " · 당김 $why" else ""}) · " +
                     stagesShifted.filter { it.second.isAfter(now) }.joinToString(", ") { "${stageName(it.first)} ${it.second.toLocalTime().withNano(0)}" },
             )
             for ((stage, time) in stagesShifted) {
@@ -359,6 +372,9 @@ object DepartureAlarm {
     }
 
     /** 🤖 그날 앞당길 분 = 지각 예측 + 그 요일 구간 보정 (계획보다 더 걸리는 분) */
+    /** 나서는 시각을 당기는 최대 분 (조건+예측+보정+출발 습관 합계) */
+    const val MAX_EARLY = 30
+
     fun earlyFor(context: Context, prefs: Prefs, a: AlarmItem, date: java.time.LocalDate): Int =
         predictFor(context, prefs, a, date) +
             (a.favoriteId?.let { com.daitday.subwayalarm.data.Calibrator.extraMinFor(context, it, date.dayOfWeek.value) } ?: 0) +
@@ -418,7 +434,8 @@ object DepartureAlarm {
             over != null -> "⏰ 지금 일어나야 해요 (${snoozeCount * SNOOZE_MIN}분 늦음)" to
                 "${over.text} · 🚪 $clock 까지 나서야 🎯 $goal 도착"
             stage == STAGE_WAKE -> "⏰ 일어날 시간이에요" to buildString {
-                append(aiNote)
+                context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).getString("wakeWhy_$alarmId", "")
+                    ?.takeIf { it.isNotEmpty() }?.let { append("$it · ") } ?: append(aiNote)
                 weather?.let { append("${it.note} → ${it.extraMin}분 일찍 깨웠어요 · ") }
                 if (a.firstRide.isNotEmpty()) append("$boardClock ${a.firstRide} 탑승 · ")
                 append("$clock 나서기 · 🎯 $goal 도착 목표 ($target $label)")

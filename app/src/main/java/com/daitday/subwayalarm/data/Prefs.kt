@@ -289,6 +289,15 @@ class Prefs(context: Context) {
         if (last[1] == at) { last[1] = 0L; savePrepLog(list) }
     }
 
+    /** 위치로 잰 실제로 나선 시각으로 고쳐 씀 (추적을 켠 시각보다 정확). 3시간 안에 일어난 기록이 있을 때만 */
+    fun recordRealLeave(at: Long) {
+        val list = prepLogRaw()
+        val last = list.lastOrNull() ?: return
+        if (at <= last[0] || at - last[0] > 3 * 3600_000L) return
+        last[1] = at
+        savePrepLog(list)
+    }
+
     fun recordLeave(now: Long = System.currentTimeMillis()) {
         val list = prepLogRaw()
         val last = list.lastOrNull() ?: return

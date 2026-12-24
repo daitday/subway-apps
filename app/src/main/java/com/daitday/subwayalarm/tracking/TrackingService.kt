@@ -534,12 +534,28 @@ class TrackingService : Service() {
 
     /** 위치로 잰 실제 나선 시각 (벽시계 ms, 모르면 null) */
     private fun departEstimate(t: StationTracker): Long? {
+        val now = System.currentTimeMillis(); val nowEl = SystemClock.elapsedRealtime()
+        return departFrom(t) { el -> now - (nowEl - el) }
+    }
+
+    /**
+     * 🚶 실제로 나선 시각 = 첫 승차 구간에서 가까이 확인된 지점 시각 − (나서서 거기까지의 계획 시간).
+     * 처음 잡힌 지점과 그 바로 다음 지점(2정거장 안)으로 각각 계산해 더 늦은 값을 씀:
+     *  집이 첫 정류장 근처면 집에 있을 때부터 '정류장 도착'으로 잡혀 추적을 켠 때 나선 것처럼 기록되던 문제
+     *  → 다음 정류장에 닿은 시각으로 거꾸로 재면 실제로 탄 차 기준의 출발이 나와요.
+     */
+    private fun departFrom(t: StationTracker, toWall: (Long) -> Long): Long? {
         val b = built ?: return null
         val ov = legs()
         val firstRideEnd = b.items.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE }?.end ?: 0
-        val (i, el) = t.firstSeen.filterKeys { it <= firstRideEnd }.minByOrNull { it.key }?.toPair() ?: return null
-        val before = b.homeWalkSeconds(ov) + (b.remainingSeconds(0, ov) - b.remainingSeconds(i, ov)).coerceAtLeast(0)
-        return System.currentTimeMillis() - (SystemClock.elapsedRealtime() - el) - before * 1000L
+        val seen = t.firstSeen.filterKeys { it <= firstRideEnd }.toSortedMap()
+        val first = seen.keys.firstOrNull() ?: return null
+        fun est(i: Int): Long {
+            val before = b.homeWalkSeconds(ov) + (b.remainingSeconds(0, ov) - b.remainingSeconds(i, ov)).coerceAtLeast(0)
+            return toWall(seen[i]!!) - before * 1000L
+        }
+        val next = seen.keys.firstOrNull { it > first && it <= first + 2 }
+        return if (next != null) maxOf(est(first), est(next)) else est(first)
     }
 
     /** 🏢 퇴근형이면 이번 퇴근의 '나설 수 있는 시각'(벽시계 ms) */
@@ -738,14 +754,9 @@ class TrackingService : Service() {
         val arriveDelay = Math.round((destArrival - plannedArrivalWall) / 60_000.0).toInt().coerceIn(-60, 90)
         // 🚶 실제로 나선 시각 = 처음 가까이서 확인된 승차 지점 시각 − (나서서 거기까지 계획 시간)
         //   (예전: 추적을 시작한 시각 = 자동 추적은 나서기 전에 켜져서 '출발 −44분'·소요 122분처럼 엉터리)
-        val firstRideEnd = b?.items?.firstOrNull { it.kind == com.daitday.subwayalarm.data.TimeItem.Kind.RIDE }?.end ?: 0
-        val departWall: Long? = if (b != null && t != null) {
-            t.firstSeen.filterKeys { it <= firstRideEnd }.minByOrNull { it.key }?.let { (i, el) ->
-                // 첫 정류장에서 잡힘: 나선 시각 = 그때 − 집→정류장. 중간에서 처음 잡힘: 거기까지 대기·탑승 계획도 뺌
-                val before = b.homeWalkSeconds(ov) + (b.remainingSeconds(0, ov) - b.remainingSeconds(i, ov)).coerceAtLeast(0)
-                wall(el) - before * 1000L
-            }
-        } else null
+        val departWall: Long? = if (b != null && t != null) departFrom(t) { el -> wall(el) } else null
+        // 🧴 아침 준비 시간 학습도 '추적을 켠 시각'이 아니라 실제로 나선 시각 기준으로
+        departWall?.let { prefs.recordRealLeave(it) }
         val startedAt = prefs.tripBaseline?.getOrNull(0) ?: now
         // 위치로 못 잡았으면: 직접 시작한 추적은 시작 시각, 자동 추적은 모름(계획대로 나섰다고 봄)
         val departUsed = departWall ?: if (!autoStarted) startedAt else null
@@ -790,7 +801,9 @@ class TrackingService : Service() {
         // 🛡 목표보다 늦었으면 원인을 따져 '다음부터 이만큼 일찍' 조건을 경로에 붙임 (넉넉했으면 줄임)
         val calibratedMin = changes.filter { it.dow == com.daitday.subwayalarm.data.Calibrator.ALL || it.dow == today.dayOfWeek.value }
             .sumOf { (it.to - it.fromShown).coerceAtLeast(0) }
-        val segOver = segs.filter { com.daitday.subwayalarm.data.Calibrator.plausible(it) }.map { it.label to (it.actual - it.planned) }
+        val segOver = com.daitday.subwayalarm.data.Calibrator.usable(
+            segs, com.daitday.subwayalarm.data.Predictor.trips(this, tripFavId).flatMap { it.segs },
+        ).map { it.label to (it.actual - it.planned) }
         // 🚪 출발 습관: 위치로 나선 시각을 잰 날만 기록. 늦게 나선 건 '알람 먼저'로 막고, 🛡 조건은 이동 중 늦어진 것만
         val departLate = if (departWall != null) leaveDelay else 0
         if (departWall != null) {
