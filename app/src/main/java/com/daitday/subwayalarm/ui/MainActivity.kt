@@ -290,6 +290,10 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
         is Screen.AlarmEdit -> {
             AlarmEditScreen(vm, s.id, onClose = { vm.screen = Screen.Alarm })
         }
+        is Screen.RideAsk -> {
+            BackHandler { vm.screen = Screen.Main }
+            RideAskHome(vm, onBack = { vm.screen = Screen.Main })
+        }
         is Screen.Help -> {
             BackHandler { vm.screen = Screen.Main }
             HelpScreen(onBack = { vm.screen = Screen.Main })

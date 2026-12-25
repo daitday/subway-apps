@@ -45,6 +45,8 @@ sealed interface Screen {
     data class AlarmEdit(val id: Long?) : Screen
     /** 개발자 모드: 기능 테스트·상태·기록 */
     data object Dev : Screen
+    /** 🔔 탈 때 하차 알람 (경로와 별개인 일회성 기능) */
+    data object RideAsk : Screen
 }
 
 const val ADMIN_ID = "admin"

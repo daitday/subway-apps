@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -129,6 +130,7 @@ fun MainScreen(
             onShowSettings, onShowInfo, onShowHelp,
             adminLabel = if (vm.devMode) "🛠 관리자 · 기능 테스트" else "🔐 관리자",
             onShowAdmin = { if (vm.devMode) vm.screen = Screen.Dev else showAdmin = true },
+            onShowRideAsk = { vm.screen = Screen.RideAsk },
         ) { vm.screen = Screen.Alarm }
         if (showAdmin) AdminLoginDialog(vm, onDismiss = { showAdmin = false }, onLoggedIn = { showAdmin = false; vm.screen = Screen.Dev })
 
@@ -147,7 +149,11 @@ fun MainScreen(
         )
 
         // 메인 버튼은 [바로 시작](현황판)과 [저장 목록]만. 경로 목록·관리는 저장 목록에서
-        PillButton("경로 생성 및 관리", Icons.Default.Bookmarks, Modifier.fillMaxWidth(), onClick = onShowSaved)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PillButton("경로 생성 및 관리", Icons.Default.Bookmarks, Modifier.weight(1f), onClick = onShowSaved)
+            // 🔔 경로와 별개: 탈 때 내릴 역만 골라 한 번 쓰는 하차 알람
+            PillButton("탈 때 하차 알람", Icons.Default.NotificationsActive, Modifier.weight(1f), onClick = { vm.screen = Screen.RideAsk })
+        }
 
         // ---- 내 경로 (구간 구성) ----
         Column(
@@ -282,7 +288,7 @@ fun MainScreen(
 }
 
 @Composable
-private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, adminLabel: String, onShowAdmin: () -> Unit, onShowAlarm: () -> Unit) {
+private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHelp: () -> Unit, adminLabel: String, onShowAdmin: () -> Unit, onShowRideAsk: () -> Unit, onShowAlarm: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         // 앱 아이콘(지각노노)과 같은 모양
@@ -307,6 +313,7 @@ private fun Header(onShowSettings: () -> Unit, onShowInfo: () -> Unit, onShowHel
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.Menu, "메뉴", Modifier.size(30.dp)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text("⏰ 알람") }, onClick = { menu = false; onShowAlarm() })
+                DropdownMenuItem(text = { Text("🔔 탈 때 하차 알람") }, onClick = { menu = false; onShowRideAsk() })
                 DropdownMenuItem(text = { Text("❓ 도움말") }, onClick = { menu = false; onShowHelp() })
                 DropdownMenuItem(text = { Text("⚙ 설정") }, onClick = { menu = false; onShowSettings() })
                 DropdownMenuItem(text = { Text("📄 라이선스 · 개인정보") }, onClick = { menu = false; onShowInfo() })

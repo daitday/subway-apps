@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -29,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,16 +42,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.daitday.subwayalarm.data.PlanLeg
 import com.daitday.subwayalarm.tracking.RideAsk
+import kotlinx.coroutines.tasks.await
 
 /**
  * 🚇 탈 때 물어보기: 알림을 누르면 뜨는 화면. 내릴 역 하나만 고르면 끝.
  * (출발역은 위치로 잡은 역, 틀리면 [다른 역이에요]로 바꿈)
  */
+@android.annotation.SuppressLint("MissingPermission")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RideAskScreen(vm: AppViewModel, detectedFrom: String, onClose: () -> Unit) {
     var from by remember(detectedFrom) { mutableStateOf(detectedFrom) }
-    var pickingFrom by remember { mutableStateOf(false) }
+    var pickingFrom by remember { mutableStateOf(detectedFrom.isEmpty()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // [지금 탔어요]로 직접 열면: 위치로 가장 가까운 역을 탄 역으로 (못 잡으면 직접 고르기)
+    androidx.compose.runtime.LaunchedEffect(detectedFrom) {
+        if (detectedFrom.isNotEmpty()) return@LaunchedEffect
+        val ok = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!ok) return@LaunchedEffect
+        runCatching {
+            val loc = com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(context)
+                .getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY, com.google.android.gms.tasks.CancellationTokenSource().token)
+                .await()
+            loc?.let { l -> vm.data.nearest(l.latitude, l.longitude, 3).firstOrNull { !it.first.isBus && it.second < 1000 } }
+        }.getOrNull()?.let { (st, _) -> if (pickingFrom && from.isEmpty()) { from = st.name; pickingFrom = false } }
+    }
     var query by remember { mutableStateOf("") }
     val results = remember(query) { vm.data.search(query) }
     // 자주 내리는 역: 저장 경로의 지하철 도착역들
@@ -65,10 +83,10 @@ fun RideAskScreen(vm: AppViewModel, detectedFrom: String, onClose: () -> Unit) {
             fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(top = 4.dp),
         )
         Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (pickingFrom) "🚇 탄 역을 고르세요" else "🚇 탄 역: $from", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (pickingFrom) "🚇 탄 역을 고르세요" + (if (from.isEmpty()) " (위치 찾는 중…)" else "") else "🚇 탄 역: $from", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { pickingFrom = !pickingFrom; query = "" }) {
-                Text(if (pickingFrom) "취소" else "다른 역이에요", color = AppColors.Accent)
+                if (!(pickingFrom && from.isEmpty())) Text(if (pickingFrom) "취소" else "다른 역이에요", color = AppColors.Accent)
             }
         }
         if (!pickingFrom && frequent.isNotEmpty()) {
@@ -113,7 +131,85 @@ fun RideAskScreen(vm: AppViewModel, detectedFrom: String, onClose: () -> Unit) {
     }
 }
 
-/** 경로 생성 및 관리 화면의 작은 설정 카드: 켜기 + 시간대 */
+/**
+ * 🔔 탈 때 하차 알람 — 경로와 별개인 기능 화면.
+ *  ① [지금 탔어요] 바로 내릴 역 고르기  ② 정한 시간대에 지하철을 타면 알아서 물어보기
+ * 어느 쪽이든 그 이동 한 번만 쓰고 폐기 (경로 저장·기록·학습 없음)
+ */
+@Composable
+fun RideAskHome(vm: AppViewModel, onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var askBg by remember { mutableStateOf(false) }
+    val bgLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { }
+    val permLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        vm.setRideAsk(vm.rideAskOn)
+        if (vm.rideAskOn && !RideAsk.hasBackgroundLocation(context)) askBg = true
+    }
+    fun need(vararg p: String) = p.filter {
+        androidx.core.content.ContextCompat.checkSelfPermission(context, it) != android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    fun basePerms() = buildList {
+        add(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) add(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    val tracking by vm.tracking.collectAsState()
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") }
+            Text("🔔 탈 때 하차 알람", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        }
+        Text(
+            "저장한 경로와 상관없이, 이번에 탄 지하철에서 내릴 역만 골라 한 번 쓰는 알람이에요. 도착하면 끝나고 아무것도 남기지 않아요.",
+            fontSize = 14.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp),
+        )
+        // ① 지금 탔어요
+        androidx.compose.material3.Button(
+            onClick = {
+                val miss = need(*basePerms().toTypedArray())
+                if (miss.isNotEmpty()) permLauncher.launch(miss.toTypedArray())
+                vm.rideAskFrom = ""
+            },
+            enabled = !tracking.active,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("🚇 지금 탔어요 · 내릴 역 고르기", fontSize = 17.sp) }
+        if (tracking.active) Text(
+            "지금 다른 추적이 진행 중이에요. 끝난 뒤에 쓸 수 있어요.",
+            fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+        )
+        HorizontalDivider(color = AppColors.Passed, modifier = Modifier.padding(vertical = 16.dp))
+        // ② 정한 시간대에 알아서 물어보기
+        RideAskCard(vm, onNeedPermissions = {
+            val miss = need(*(basePerms() + listOfNotNull(
+                android.Manifest.permission.ACTIVITY_RECOGNITION.takeIf { android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q },
+            )).toTypedArray())
+            if (miss.isNotEmpty()) permLauncher.launch(miss.toTypedArray())
+            else if (!RideAsk.hasBackgroundLocation(context)) askBg = true
+        })
+        Text(
+            "· 차량 이동이 감지되고 500m 안에 지하철역이 있을 때만 물어요\n· 1시간에 한 번, 알림의 [오늘은 그만]은 12시간 쉼\n· 버스·차에서는 묻지 않아요",
+            fontSize = 12.sp, color = AppColors.TextSecondary, modifier = Modifier.padding(start = 6.dp, top = 8.dp),
+        )
+    }
+    if (askBg) AlertDialog(
+        onDismissRequest = { askBg = false },
+        title = { Text("위치를 '항상 허용'으로 바꿀까요?") },
+        text = { Text("앱을 열지 않아도 지하철을 탄 걸 알아채고 물어보려면 위치 '항상 허용'이 필요해요. 위치는 휴대폰 안에서만 써요.") },
+        confirmButton = {
+            TextButton(onClick = {
+                askBg = false
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+            }) { Text("항상 허용하러 가기") }
+        },
+        dismissButton = { TextButton(onClick = { askBg = false }) { Text("나중에") } },
+    )
+}
+
+/** 설정 카드: 켜기 + 시간대 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RideAskCard(vm: AppViewModel, onNeedPermissions: () -> Unit) {
@@ -122,7 +218,7 @@ fun RideAskCard(vm: AppViewModel, onNeedPermissions: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(start = 6.dp, top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("🚇 탈 때 물어보기", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("🛰 시간대에 알아서 물어보기", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Text(
                     if (vm.rideAskOn) "${RideAsk.hm(f)}~${RideAsk.hm(t)} 지하철역에서 타면 내릴 역을 물어봐요 (일회성)"
                     else "정한 시간대에 지하철을 타면 내릴 역을 물어보고 하차 알람을 맞춰 줘요",

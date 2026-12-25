@@ -114,23 +114,6 @@ fun SavedScreen(
     val bgLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
     ) { }
-    // 🚇 탈 때 물어보기: 신체 활동(차량 이동 감지)·위치·알림 권한 → 그다음 '항상 허용'
-    val rideLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
-        vm.setRideAsk(vm.rideAskOn)
-        if (!com.daitday.subwayalarm.tracking.RideAsk.hasBackgroundLocation(context)) askBgLocation = true
-    }
-    fun rideAskPermissions() {
-        val perms = buildList {
-            add(android.Manifest.permission.ACCESS_FINE_LOCATION)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) add(android.Manifest.permission.ACTIVITY_RECOGNITION)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) add(android.Manifest.permission.POST_NOTIFICATIONS)
-        }.filter { androidx.core.content.ContextCompat.checkSelfPermission(context, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
-        if (perms.isNotEmpty()) rideLauncher.launch(perms.toTypedArray())
-        else if (!com.daitday.subwayalarm.tracking.RideAsk.hasBackgroundLocation(context)) askBgLocation = true
-    }
-
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
@@ -213,9 +196,6 @@ fun SavedScreen(
                 fontSize = 13.sp, color = AppColors.Accent, modifier = Modifier.padding(start = 6.dp, top = 6.dp),
             )
         }
-
-        // 🚇 탈 때 물어보기 (일회성 하차 알람)
-        if (!selecting && !managing) RideAskCard(vm, onNeedPermissions = { rideAskPermissions() })
 
         when (tab) {
             0, 1 -> {
