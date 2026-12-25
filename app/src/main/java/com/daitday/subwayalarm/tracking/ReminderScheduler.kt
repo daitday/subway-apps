@@ -127,5 +127,6 @@ class RescheduleReceiver : BroadcastReceiver() {
         ReminderScheduler.rescheduleAll(context)
         DepartureAlarm.schedule(context)
         AutoTrack.schedule(context)
+        runCatching { RideAsk.register(context) }
     }
 }

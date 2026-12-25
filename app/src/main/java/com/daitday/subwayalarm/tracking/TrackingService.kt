@@ -223,7 +223,8 @@ class TrackingService : Service() {
         autoStarted = intent.getBooleanExtra(EXTRA_AUTO, false)
         autoStartedAt = System.currentTimeMillis()
         tripLeaveAt = 0L
-        if (!autoStarted) { tripLeaveAt = System.currentTimeMillis(); prefs.recordLeave(tripLeaveAt) }
+        oneShot = intent.getBooleanExtra(EXTRA_ONE_SHOT, false)
+        if (!autoStarted && !oneShot) { tripLeaveAt = System.currentTimeMillis(); prefs.recordLeave(tripLeaveAt) }
         Voice.warmUp(this)
         setupSchedule(b, overrides, waits)
         MorningCoach.stop(this, "추적 시작 (출발)")
@@ -468,7 +469,7 @@ class TrackingService : Service() {
         var arrival: Long? = null
         var appointment: Long? = null
         // ⏰ 도착 시각이 없는 경로(퇴근·귀가)는 🛏 하차 지킴이만: 계획·목표 비교를 하지 않음
-        tripDeadline = prefs.favorites().firstOrNull { it.id == tripFavId }?.hasDeadline() ?: (prefs.planByArrival && minute >= 0)
+        tripDeadline = !oneShot && prefs.favorites().firstOrNull { it.id == tripFavId }?.hasDeadline() ?: (prefs.planByArrival && minute >= 0)
         if (!tripDeadline) {
             appointmentWall = null; plannedArrivalWall = 0L; baselineArrivalWall = 0L; fixedReadyWall = null
             plannedStartWall = now
@@ -527,6 +528,8 @@ class TrackingService : Service() {
 
     /** ⏰ 이번 이동이 도착 시각이 있는 경로인지 (false = 🛏 하차 지킴이만) */
     private var tripDeadline = true
+    /** 🔔 일회성 하차 알람 (탈 때 물어보기) */
+    private var oneShot = false
 
     /** 원래 🎯 목표(약속 − 여유)와 계획 소요 — 퇴근형 제약을 풀 때 되돌림 */
     private var originalGoalWall = 0L
@@ -973,13 +976,15 @@ class TrackingService : Service() {
         private const val BUS_BOARD_SPEED_MS = 4.2f   // 시속 15km
         private const val FALLBACK_GRACE_MS = 180_000L
         private const val EXTRA_PLAN = "plan"
+        private const val EXTRA_ONE_SHOT = "oneShot"
         private const val LOCATION_INTERVAL_MS = 5_000L
         private const val LOCATION_MIN_INTERVAL_MS = 2_000L
         private const val TICK_MS = 10_000L
 
         /** [auto] = 🛰 자동 추적으로 시작 (출발 기록 안 남김, 움직임이 없으면 알아서 끔) */
         /** [favId] = 저장 경로(도착하면 AI 예측 학습 기록), [applied] = 그날 예측으로 앞당긴 분 */
-        fun start(context: Context, plan: Plan, auto: Boolean = false, favId: Long? = null, applied: Int = 0, name: String = "") {
+        /** [oneShot] = 🔔 일회성 하차 알람 (탈 때 물어보기): 하차 지킴이로만, 아무 기록도 남기지 않음 */
+        fun start(context: Context, plan: Plan, auto: Boolean = false, favId: Long? = null, applied: Int = 0, name: String = "", oneShot: Boolean = false) {
             val intent = Intent(context, TrackingService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PLAN, plan.toJson().toString())
@@ -987,6 +992,7 @@ class TrackingService : Service() {
                 .putExtra(EXTRA_FAV, favId ?: -1L)
                 .putExtra(EXTRA_APPLIED, applied)
                 .putExtra(EXTRA_NAME, name)
+                .putExtra(EXTRA_ONE_SHOT, oneShot)
             ContextCompat.startForegroundService(context, intent)
         }
 

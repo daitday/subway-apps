@@ -109,6 +109,10 @@ class MainActivity : ComponentActivity() {
             vm.pendingStartPlan = true
             intent.removeExtra(DepartureAlarm.EXTRA_START_PLAN)
         }
+        if (intent?.getBooleanExtra(com.daitday.subwayalarm.tracking.RideAsk.EXTRA_ASK, false) == true) {
+            vm.rideAskFrom = intent.getStringExtra(com.daitday.subwayalarm.tracking.RideAsk.EXTRA_FROM)
+            intent.removeExtra(com.daitday.subwayalarm.tracking.RideAsk.EXTRA_ASK)
+        }
         if (intent?.getBooleanExtra(ReminderScheduler.EXTRA_AUTO_START, false) == true) {
             val id = intent.getLongExtra(ReminderScheduler.EXTRA_FAVORITE_ID, -1)
             if (id >= 0) vm.pendingAutoStart = id
@@ -224,6 +228,13 @@ private fun App(vm: AppViewModel, onExit: () -> Unit) {
             Toast.makeText(context, it, Toast.LENGTH_LONG).show()
             vm.message = null
         }
+    }
+
+    // 🚇 탈 때 물어보기 알림에서 들어옴: 내릴 역만 고르면 일회성 하차 알람
+    vm.rideAskFrom?.let { from ->
+        BackHandler { vm.rideAskFrom = null }
+        RideAskScreen(vm, from, onClose = { vm.rideAskFrom = null })
+        return
     }
 
     when (val s = vm.screen) {

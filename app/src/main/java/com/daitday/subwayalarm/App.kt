@@ -10,6 +10,7 @@ class App : Application() {
         AppLog.init(this)
         AppLog.i(this, "앱", "프로세스 시작 · 버전 ${BuildConfig.VERSION_NAME}")
         runCatching { fixGuard541() }
+        runCatching { com.daitday.subwayalarm.tracking.RideAsk.register(this) }
     }
 
     /**

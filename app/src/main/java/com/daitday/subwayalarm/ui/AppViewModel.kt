@@ -1121,6 +1121,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         com.daitday.subwayalarm.tracking.AutoTrack.schedule(getApplication<Application>())
     }
 
+    // ---------- 🚇 탈 때 물어보기 (일회성 하차 알람) ----------
+
+    /** 알림에서 들어왔을 때 출발역 이름 (null = 화면 안 띄움) */
+    var rideAskFrom by mutableStateOf<String?>(null)
+    var rideAskOn by mutableStateOf(com.daitday.subwayalarm.tracking.RideAsk.enabled(getApplication()))
+        private set
+    var rideAskWindow by mutableStateOf(
+        com.daitday.subwayalarm.tracking.RideAsk.fromMin(getApplication()) to com.daitday.subwayalarm.tracking.RideAsk.toMin(getApplication())
+    )
+        private set
+
+    fun setRideAsk(on: Boolean, from: Int = rideAskWindow.first, to: Int = rideAskWindow.second) {
+        com.daitday.subwayalarm.tracking.RideAsk.set(getApplication(), on, from, to)
+        rideAskOn = on; rideAskWindow = from to to
+    }
+
+    /** 내릴 역을 고름 → 이번 이동만 하차 알람 */
+    fun startRideAsk(from: String, to: String) {
+        if (from == to) { message = "타신 역과 내릴 역이 같아요"; return }
+        if (com.daitday.subwayalarm.tracking.RideAsk.start(getApplication(), from, to)) {
+            message = "🔔 $to 도착 전에 알려드릴게요 (이번 한 번만, 저장 안 해요)"
+            rideAskFrom = null
+        } else message = "$from → $to 경로를 찾지 못했어요"
+    }
+
     // ---------- 🛰 자동 추적 ----------
 
     var autoTrack by mutableStateOf(prefs.autoTrack)
