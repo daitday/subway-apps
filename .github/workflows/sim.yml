@@ -15,8 +15,22 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      # Robolectric 안드로이드 런타임 jar (메이븐 센트럴 429 방지용 캐시)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-android-all-14
+      - name: Prefetch Robolectric runtime
+        run: |
+          J=~/.m2/repository/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7/android-all-instrumented-14-robolectric-10818077-i7.jar
+          mkdir -p "$(dirname "$J")"
+          for i in 1 2 3 4 5 6; do
+            [ -s "$J" ] && break
+            curl -fsSL -o "$J" "https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/14-robolectric-10818077-i7/android-all-instrumented-14-robolectric-10818077-i7.jar" || { rm -f "$J"; sleep $((i*20)); }
+          done
+          ls -la "$J" || true
       - name: Run simulation
-        run: ./gradlew :app:testDebugUnitTest --tests '*SimulationTest*' --continue
+        run: ./gradlew :app:testDebugUnitTest --tests '*SimulationTest*' --continue -Drobolectric.offline=false
       - name: Report
         if: always()
         run: cat app/build/sim-report.txt || true
