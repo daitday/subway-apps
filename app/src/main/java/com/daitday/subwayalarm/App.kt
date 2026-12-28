@@ -13,6 +13,37 @@ class App : Application() {
         runCatching { com.daitday.subwayalarm.tracking.RideAsk.register(this) }
         runCatching { migrate560() }
         runCatching { migrate561() }
+        runCatching { migrate562() }
+    }
+
+    /**
+     * 5.6.2: 도착 시각이 있는 경로에 남아 있던 먼 '나설 수 있는 시각'(예: 출근 경로의 퇴근 시각)을 지움.
+     * 지금 모드(⏰ 도착 시각 있음 / 🛏 하차 지킴이)는 그대로 유지.
+     */
+    private fun migrate562() {
+        val sp = getSharedPreferences("subway_alarm", MODE_PRIVATE)
+        if (sp.getBoolean("migrate562", false)) return
+        val prefs = com.daitday.subwayalarm.data.Prefs(this)
+        val alarms = prefs.alarms
+        val cleaned = mutableListOf<String>()
+        val favs = prefs.favorites().map { f ->
+            val r = f.readyMinute ?: return@map f
+            val a = alarms.firstOrNull { it.favoriteId == f.id && it.hasTarget } ?: return@map f
+            if (a.readyMinute < 0 || a.readyNearLeave() >= 0) return@map f
+            cleaned += "${f.title} ${com.daitday.subwayalarm.data.AlarmItem.hhmm(r)}"
+            f.copy(readyMinute = null, readyDelay = null, deadline = f.hasDeadline())
+        }
+        if (cleaned.isNotEmpty()) {
+            prefs.saveFavorites(favs)
+            val ids = favs.filter { it.readyMinute == null }.map { it.id }.toSet()
+            prefs.alarms = alarms.map { if (it.favoriteId in ids) it.copy(readyMinute = -1) else it }
+            val autos = prefs.autoTrack
+            prefs.autoTrack = autos.map { if (it.favoriteId in ids) it.copy(readyMinute = -1) else it }
+        }
+        sp.edit().putBoolean("migrate562", true).apply()
+        AppLog.i(this, "경로", "5.6.2 먼 '나설 수 있는 시각' 정리: ${cleaned.joinToString().ifBlank { "없음" }}")
+        runCatching { com.daitday.subwayalarm.tracking.DepartureAlarm.schedule(this) }
+        runCatching { com.daitday.subwayalarm.tracking.AutoTrack.schedule(this) }
     }
 
     /**

@@ -79,6 +79,16 @@ data class AlarmItem(
         return Math.floorMod(targetMinute - bufferMin - leave, 24 * 60) * 60
     }
 
+    /** 실제로 쓸 '나설 수 있는 시각': 나서야 할 시각 앞 30분 ~ 뒤 3시간 안일 때만 (-1 = 없음) */
+    fun readyNearLeave(weekend: Boolean = primaryWeekend): Int {
+        if (readyMinute < 0) return -1
+        val need = Math.floorMod(targetMinute - bufferMin - ceilMin(baseOffsetFor(weekend)), 24 * 60)
+        var d = readyMinute - need
+        if (d > 720) d -= 1440
+        if (d < -720) d += 1440
+        return if (d in -30..180) readyMinute else -1
+    }
+
     /** 나서야 할 시각이 나설 수 있는 시각보다 이르면 몇 분 늦게 나서게 되는지 (0 = 문제 없음) */
     fun lateByReady(weekend: Boolean): Int {
         if (readyMinute < 0) return 0

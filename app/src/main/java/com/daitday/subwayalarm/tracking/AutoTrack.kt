@@ -136,7 +136,8 @@ object AutoTrack {
         // 요일
         if (item.days != 0 && item.days and (1 shl (now.dayOfWeek.value - 1)) == 0) return skip("오늘은 이 경로 요일이 아님")
         // 평소 나서는 시각 앞뒤 3시간 (출근 07:55 → 04:55~10:55, 퇴근 18:30 → 15:30~21:30)
-        val usual = item.readyMinute.takeIf { it >= 0 } ?: item.leaveMinute
+        // (출근 경로에 남은 퇴근 18:30 같은 먼 값은 무시 — 아침 출발 인식이 막히던 문제)
+        val usual = item.readyNearLeave().takeIf { it >= 0 } ?: item.leaveMinute
         val diff = Math.floorMod(now.hour * 60 + now.minute - usual + 720, 1440) - 720
         if (kotlin.math.abs(diff) > WINDOW_MIN) return skip("평소 나서는 시각(${AlarmItem.hhmm(usual)})과 ${kotlin.math.abs(diff)}분 차이")
         // 같은 경로를 방금 시작했으면
