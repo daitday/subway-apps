@@ -755,6 +755,9 @@ class TrackingService : Service() {
         val endWalkMs = if (b != null && r0 != null) b.remainingSeconds(r0.stops.lastIndex, ov) * 1000L else 0L
         val destArrival = wall(lastEl) + endWalkMs
         val arriveDelay = Math.round((destArrival - plannedArrivalWall) / 60_000.0).toInt().coerceIn(-60, 90)
+        // 📍 실패의 기준은 약속 시각: 약속 전에 도착했으면 '늦음'으로 배우지 않음 (🎯 일찍 도착 여유를 못 채운 건 벌점 아님)
+        val apptDelay = appointmentWall?.let { Math.round((destArrival - it) / 60_000.0).toInt().coerceIn(-90, 90) } ?: arriveDelay
+        val learnDelay = if (apptDelay > 0) apptDelay else arriveDelay.coerceAtMost(0)
         // 🚶 실제로 나선 시각 = 처음 가까이서 확인된 승차 지점 시각 − (나서서 거기까지 계획 시간)
         //   (예전: 추적을 시작한 시각 = 자동 추적은 나서기 전에 켜져서 '출발 −44분'·소요 122분처럼 엉터리)
         val departWall: Long? = if (b != null && t != null) departFrom(t) { el -> wall(el) } else null
@@ -787,12 +790,12 @@ class TrackingService : Service() {
             }
         }
         val actualTotal = departUsed?.let { Math.round((destArrival - it) / 60_000.0).toInt() } ?: -1
-        log("이동 기록: 출발 지연 ${leaveDelay}분 · 목표 대비 ${arriveDelay}분 · 소요 계획 ${plannedTotal}분/실제 ${actualTotal}분 · 구간 ${segs.joinToString { "${it.label} ${it.planned}→${it.actual}" }}")
+        log("이동 기록: 출발 지연 ${leaveDelay}분 · 목표 대비 ${arriveDelay}분 · 약속 대비 ${apptDelay}분 (학습 ${learnDelay}분) · 소요 계획 ${plannedTotal}분/실제 ${actualTotal}분 · 구간 ${segs.joinToString { "${it.label} ${it.planned}→${it.actual}" }}")
         com.daitday.subwayalarm.data.Predictor.record(
             this, tripFavId,
             com.daitday.subwayalarm.data.Predictor.Trip(
                 today.toEpochDay(), today.dayOfWeek.value, DepartureAlarm.weatherKindFor(prefs, tripFavId, today),
-                leaveDelay, arriveDelay, tripApplied, segs, plannedTotal, actualTotal.takeIf { plannedTotal > 0 } ?: -1,
+                leaveDelay, learnDelay, tripApplied, segs, plannedTotal, actualTotal.takeIf { plannedTotal > 0 } ?: -1,
             ),
         )
         // 🤖 3번 이상 모인 구간은 실제에 맞춰 구간 시간 보정
@@ -812,7 +815,8 @@ class TrackingService : Service() {
         if (departWall != null) {
             val wakeLate = com.daitday.subwayalarm.data.Habit.wakeLateToday(this, tripFavId)
             val before = com.daitday.subwayalarm.data.Habit.shiftMin(this, tripFavId)
-            com.daitday.subwayalarm.data.Habit.record(this, tripFavId, today, leaveDelay, wakeLate)
+            // 늦게 나서도 약속 전에 도착했으면 습관 벌점 없음
+            com.daitday.subwayalarm.data.Habit.record(this, tripFavId, today, if (apptDelay > 0 || fixedReadyWall != null) leaveDelay else leaveDelay.coerceAtMost(0), wakeLate)
             val after = com.daitday.subwayalarm.data.Habit.shiftMin(this, tripFavId)
             log("출발 습관: 오늘 ${leaveDelay}분 (기상 ${wakeLate ?: "-"}분 늦음) · 알람 먼저 ${before}→${after}분")
             if (fixedReadyWall != null) {
@@ -822,7 +826,7 @@ class TrackingService : Service() {
                     this, "🏢 '$name' 퇴근 후 평소 ${fd}분 뒤에 나서요",
                     "다음 퇴근부터 도착 예정과 자동 추적을 그만큼 늦춰서 계산할게요",
                 )
-            } else if (leaveDelay >= 2) {
+            } else if (leaveDelay >= 2 && apptDelay > 0) {
                 Notifications.schedule(
                     this, "🚪 '$name' 안내보다 ${leaveDelay}분 늦게 나섰어요",
                     "원인: ${com.daitday.subwayalarm.data.Habit.cause(leaveDelay, wakeLate)}. " +
@@ -835,7 +839,7 @@ class TrackingService : Service() {
         val guard = com.daitday.subwayalarm.data.Guard.learn(
             this, tripFavId, name, today, DepartureAlarm.weatherKindFor(prefs, tripFavId, today),
             // 🏢 퇴근형은 나서는 시각을 당길 수 없으니 조건(더 일찍 나서기)을 만들지 않음
-            late = if (fixedReadyWall != null) 0 else arriveDelay - departLate.coerceAtLeast(0), leaveDelay = 0, segOver = segOver, calibratedMin = calibratedMin,
+            late = if (fixedReadyWall != null) 0 else if (learnDelay > 0) (learnDelay - departLate.coerceAtLeast(0)).coerceAtLeast(0) else learnDelay, leaveDelay = 0, segOver = segOver, calibratedMin = calibratedMin,
         )
         if (guard != null) Notifications.schedule(this, guard.title, guard.text)
         else if (changes.isNotEmpty()) {

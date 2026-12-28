@@ -26,6 +26,8 @@ data class AlarmItem(
     /** 한 번 울릴 때 몇 분 동안 울릴지 (안 끄면 그 뒤 다시 알림으로 넘어감) */
     val ringMin: Int = 3,
     val bufferMin: Int = 5,
+    /** ⏰ 기준 기상 시각(하루 중 분, -1 = 자동). 정하면 학습은 최대 10분만 당기고, 그보다 필요하면 물어봄 */
+    val wakeAnchor: Int = -1,
     /** 저장한 경로(즐겨찾기) id. null = 지금 '내 경로' */
     val favoriteId: Long? = null,
     val offsetSec: Int = 0,
@@ -120,7 +122,7 @@ data class AlarmItem(
     /** 나서야 할 시각(하루 중 분, 0~1439) */
     val leaveMinute: Int get() = leaveMinuteFor(primaryWeekend)
     /** 일어날 시각(하루 중 분) */
-    val wakeMinute: Int get() = Math.floorMod(leaveMinute - routineMin, 24 * 60)
+    val wakeMinute: Int get() = if (wakeAnchor >= 0) wakeAnchor else Math.floorMod(leaveMinute - routineMin, 24 * 60)
 
     fun repeatText(): String = when (days) {
         0 -> "한 번"
@@ -138,7 +140,7 @@ data class AlarmItem(
         .put("offset", offsetSec).put("routine", routineMin).put("summary", summary)
         .put("hasTarget", hasTarget).put("homeWalk", homeWalkSec).put("firstWait", firstWaitSec)
         .put("firstRide", firstRide).put("firstStop", firstStop).put("boardKey", boardKey)
-        .put("lat", lat).put("lon", lon).put("ready", readyMinute)
+        .put("lat", lat).put("lon", lon).put("ready", readyMinute).put("wakeAnchor", wakeAnchor)
         .apply { prep?.let { put("prep", org.json.JSONArray(RoutineItem.listToJson(it))) } }
 
     companion object {
@@ -166,6 +168,7 @@ data class AlarmItem(
             boardKey = o.optString("boardKey"),
             lat = o.optDouble("lat", 0.0), lon = o.optDouble("lon", 0.0),
             readyMinute = o.optInt("ready", -1),
+            wakeAnchor = o.optInt("wakeAnchor", -1),
             prep = o.optJSONArray("prep")?.let { RoutineItem.listFromJson(it.toString()) },
         )
 

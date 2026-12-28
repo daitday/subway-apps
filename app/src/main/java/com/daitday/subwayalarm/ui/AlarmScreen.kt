@@ -286,6 +286,7 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
     val changed = draft != original
 
     var pickingSound by remember { mutableStateOf(false) }
+    var pickingAnchor by remember { mutableStateOf(false) }
     var pickingPlan by remember { mutableStateOf(false) }
     var editingRoutine by remember { mutableStateOf<RoutineItem?>(null) }
     var addingRoutine by remember { mutableStateOf(false) }
@@ -391,6 +392,11 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         draft.wakeOn,
                     ) { draft = draft.copy(wakeOn = it) }
                     if (draft.wakeOn) {
+                        PickRow(
+                            "🕖 기준 기상 시각",
+                            if (draft.wakeAnchor >= 0) "${com.daitday.subwayalarm.data.AlarmItem.hhmm(draft.wakeAnchor)} · 학습은 최대 10분만 당기고, 더 필요하면 전날 물어봐요"
+                            else "자동 · 나서기 시각과 준비시간으로 계산 (눌러서 직접 정하기)",
+                        ) { pickingAnchor = true }
                         PickRow("🔔 기상벨", WakeSound.displayName(context, draft.sound, draft.soundName)) { pickingSound = true }
                         // 다시 알림(스누즈) 설정
                         Text("😴 다시 알림", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
@@ -550,6 +556,24 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
     }
 
     // ---- 대화상자 ----
+    if (pickingAnchor) {
+        val init = if (draft.wakeAnchor >= 0) draft.wakeAnchor else draft.wakeMinute
+        val st = rememberTimePickerState(initialHour = init / 60, initialMinute = init % 60, is24Hour = false)
+        AlertDialog(
+            onDismissRequest = { pickingAnchor = false },
+            title = { Text("기준 기상 시각") },
+            text = { TimePicker(state = st) },
+            confirmButton = {
+                TextButton(onClick = { draft = draft.copy(wakeAnchor = st.hour * 60 + st.minute); pickingAnchor = false }) { Text("확인") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { draft = draft.copy(wakeAnchor = -1); pickingAnchor = false }) { Text("자동") }
+                    TextButton(onClick = { pickingAnchor = false }) { Text("취소") }
+                }
+            },
+        )
+    }
     if (pickingSound) {
         WakeSoundDialog(
             currentKey = draft.sound, currentName = draft.soundName,

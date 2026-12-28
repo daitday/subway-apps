@@ -11,6 +11,49 @@ class App : Application() {
         AppLog.i(this, "앱", "프로세스 시작 · 버전 ${BuildConfig.VERSION_NAME}")
         runCatching { fixGuard541() }
         runCatching { com.daitday.subwayalarm.tracking.RideAsk.register(this) }
+        runCatching { migrate560() }
+    }
+
+    /**
+     * 5.6.0: '기상 시각은 사용자가 정하고, 실패는 약속 시각 기준'으로 바꾸면서
+     *  ① 기상 알람마다 기준 기상 시각을 지금 계산(나서기 − 직접 정한 준비)에서 10분 단위로 맞춰 둠
+     *  ② 🎯 일찍 도착 여유 기준으로 쌓인 학습(늦음 기록·🛡 조건·🚪 출발 습관)을 약속 기준으로 다시 계산
+     */
+    private fun migrate560() {
+        val sp = getSharedPreferences("subway_alarm", MODE_PRIVATE)
+        if (sp.getBoolean("migrate560", false)) return
+        val prefs = com.daitday.subwayalarm.data.Prefs(this)
+        val favs = prefs.favorites()
+        val anchors = mutableListOf<String>()
+        prefs.alarms = prefs.alarms.map { a ->
+            if (!a.wakeOn || a.wakeAnchor >= 0 || !a.hasTarget) return@map a
+            val fav = a.favoriteId?.let { id -> favs.firstOrNull { it.id == id } }
+            val items = a.prep ?: fav?.let { prefs.routePrepOf(it) } ?: prefs.currentPlanPrep()
+            val raw = Math.floorMod(a.leaveMinute - prefs.basePrepMinutes(items), 24 * 60)
+            val anchor = ((raw + 9) / 10 * 10) % (24 * 60)
+            anchors += "${a.name.ifBlank { "알람" }} ${com.daitday.subwayalarm.data.AlarmItem.hhmm(anchor)}"
+            a.copy(wakeAnchor = anchor)
+        }
+        for (f in favs) {
+            val buf = f.bufferMin ?: prefs.bufferMinutes
+            val trips = com.daitday.subwayalarm.data.Predictor.trips(this, f.id)
+            if (trips.isNotEmpty()) {
+                com.daitday.subwayalarm.data.Predictor.clear(this, f.id)
+                trips.forEach { t ->
+                    val appt = t.arriveDelay - buf
+                    com.daitday.subwayalarm.data.Predictor.record(this, f.id, t.copy(arriveDelay = if (appt > 0) appt else t.arriveDelay.coerceAtMost(0)))
+                }
+            }
+            com.daitday.subwayalarm.data.Guard.clear(this, f.id)
+            com.daitday.subwayalarm.data.Habit.clear(this, f.id)
+        }
+        sp.edit().putBoolean("migrate560", true).apply()
+        AppLog.i(this, "알람", "5.6.0 정리: 기준 기상 ${anchors.joinToString().ifBlank { "-" }} · 학습을 약속 기준으로 다시 계산 (조건·출발 습관 초기화)")
+        if (anchors.isNotEmpty()) com.daitday.subwayalarm.tracking.Notifications.schedule(
+            this, "⏰ 기상 시각을 직접 정한 기준으로 바꿨어요",
+            "${anchors.joinToString()} · 학습은 최대 10분만 당기고, 그보다 일찍 필요하면 전날 물어볼게요. 알람 편집에서 바꿀 수 있어요",
+        )
+        runCatching { com.daitday.subwayalarm.tracking.DepartureAlarm.schedule(this) }
     }
 
     /**

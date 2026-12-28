@@ -135,6 +135,55 @@ object DepartureAlarm {
         return null
     }
 
+    /** 기준 기상 시각에서 학습으로 당길 수 있는 최대 분 */
+    const val WAKE_PULL = 10
+
+    /** 그날만 쓰는 기상 시각 (사용자가 [그 시각에 깨워 주세요]를 누른 날) */
+    private fun wakeOverride(context: Context, a: AlarmItem, date: java.time.LocalDate): LocalDateTime? {
+        val raw = context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).getString("wakeOv_${a.id}", null) ?: return null
+        val (d, m) = raw.split(",").mapNotNull { it.toLongOrNull() }.takeIf { it.size == 2 }?.let { it[0] to it[1].toInt() } ?: return null
+        return if (d == date.toEpochDay()) date.atTime(m / 60, m % 60) else null
+    }
+
+    /** 기준보다 10분 넘게 일찍 깨워야 할 때: 혼자 바꾸지 않고 그날 한 번 물어봄 */
+    private fun askEarlier(context: Context, a: AlarmItem, needed: LocalDateTime, anchor: LocalDateTime, why: String) {
+        val sp = context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE)
+        val key = "wakeAsk_${a.id}_${anchor.toLocalDate().toEpochDay()}_${needed.toLocalTime()}"
+        if (sp.getBoolean(key, false)) return
+        sp.edit().putBoolean(key, true).apply()
+        val hmN = "%02d:%02d".format(needed.hour, needed.minute)
+        val hmA = "%02d:%02d".format(anchor.hour, anchor.minute)
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "기준 기상 $hmA 보다 일찍 필요: $hmN · ${why.ifBlank { "준비·이동 시간" }} → 물어봄")
+        if (!Notifications.canPost(context)) return
+        val yes = PendingIntent.getBroadcast(
+            context, (a.id % 100000).toInt() + 7700,
+            Intent(context, WakeOverrideReceiver::class.java)
+                .putExtra("id", a.id).putExtra("day", anchor.toLocalDate().toEpochDay()).putExtra("min", needed.hour * 60 + needed.minute),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = androidx.core.app.NotificationCompat.Builder(context, Notifications.CH_ALERT)
+            .setSmallIcon(com.daitday.subwayalarm.R.drawable.ic_stat_train)
+            .setContentTitle("⏰ ${dayWordOf(anchor.toLocalDate())}은 $hmN 에 일어나야 여유 있게 도착해요")
+            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(
+                "평소 기준은 $hmA 이에요. 이유: ${why.ifBlank { "준비·이동 시간" }}. 그대로 두면 ${"%02d:%02d".format(anchor.minusMinutes(WAKE_PULL.toLong()).hour, anchor.minusMinutes(WAKE_PULL.toLong()).minute)}에 깨우고 아침 준비를 줄여서 안내해요.",
+            ))
+            .setAutoCancel(true)
+            .addAction(0, "$hmN 에 깨워 주세요", yes)
+            .build()
+        try { androidx.core.app.NotificationManagerCompat.from(context).notify((a.id % 100000).toInt() + 7700, n) } catch (_: SecurityException) {}
+    }
+
+    private fun dayWordOf(d: java.time.LocalDate) = when (d) {
+        java.time.LocalDate.now() -> "오늘"; java.time.LocalDate.now().plusDays(1) -> "내일"; else -> "${d.monthValue}/${d.dayOfMonth}"
+    }
+
+    internal fun setWakeOverride(context: Context, id: Long, day: Long, min: Int) {
+        context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).edit().putString("wakeOv_$id", "$day,$min").apply()
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "그날만 기상 ${"%02d:%02d".format(min / 60, min % 60)} (사용자 승인)")
+        androidx.core.app.NotificationManagerCompat.from(context).cancel((id % 100000).toInt() + 7700)
+        schedule(context)
+    }
+
     /** 실제로 예약해 둔 다음 울림 (시각, 단계). 지났거나 없으면 null */
     fun scheduledNext(context: Context, a: AlarmItem, now: LocalDateTime = LocalDateTime.now()): Pair<LocalDateTime, Int>? {
         val raw = context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).getString("nextRing_${a.id}", null) ?: return null
@@ -227,13 +276,30 @@ object DepartureAlarm {
             }.take(MAX_STEPS)
             val weatherExtra = Weather.extraFor(context, a, leave.toLocalDate())
             val wakeAt = leave.minusMinutes((routine.sumOf { it.minutes } + weatherExtra).toLong())
+            // ⏰ 기준 기상 시각: 사용자가 정한 시각이 기준. 학습은 최대 10분만 당기고, 그보다 일찍 필요하면 물어봄
+            val anchored = a.wakeAnchor >= 0
+            val wakeFinal = if (!anchored) wakeAt else {
+                val needed = wakeAt.minusMinutes(habitUsed.toLong())
+                val anchorAt = leave.toLocalDate().atTime(a.wakeAnchor / 60, a.wakeAnchor % 60).let { if (it.isAfter(leave)) it.minusDays(1) else it }
+                val ov = wakeOverride(context, a, anchorAt.toLocalDate())
+                when {
+                    ov != null -> ov
+                    !needed.isBefore(anchorAt) -> anchorAt
+                    !needed.isBefore(anchorAt.minusMinutes(WAKE_PULL.toLong())) -> needed
+                    else -> { askEarlier(context, a, needed, anchorAt, why); anchorAt.minusMinutes(WAKE_PULL.toLong()) }
+                }
+            }
             val stages = buildList {
                 if (a.wakeOn) {
-                    add(STAGE_WAKE to wakeAt)
-                    var t = wakeAt
+                    add(STAGE_WAKE to wakeFinal)
+                    // 준비 단계: 시간이 남으면 나서기에 맞춰 뒤로, 모자라면 비례해서 줄임 (🧴 코치가 순서를 줄여 안내)
+                    val total = routine.sumOf { it.minutes }
+                    val avail = java.time.Duration.between(wakeFinal, leave).toMinutes().toInt() - weatherExtra
+                    val k = if (total > 0 && avail < total) avail.coerceAtLeast(0).toDouble() / total else 1.0
+                    var t = if (k < 1.0) wakeFinal else leave.minusMinutes((total + weatherExtra).toLong()).let { if (it.isBefore(wakeFinal)) wakeFinal else it }
                     routine.forEachIndexed { i, item ->
                         if (i > 0) add(STAGE_STEP_BASE + i to t)
-                        t = t.plusMinutes(item.minutes.toLong())
+                        t = t.plusMinutes(Math.round(item.minutes * k))
                     }
                     // 날씨 확인: 기상(날씨로 최대한 당겨진 경우)보다 1시간 반 일찍, 그리고 전날 밤 9시
                     if (a.hasWeather) {
@@ -249,7 +315,9 @@ object DepartureAlarm {
             }
             // 🚪 출발 습관: 평소 늦게 나서는 만큼 기상·준비·5분 전·나서기 알람을 먼저 (나설 시각 자체는 그대로)
             val stagesShifted = if (habitUsed <= 0) stages else stages.map { (st, t) ->
-                if (st == STAGE_RESCHEDULE || st == STAGE_WEATHER_EVE) st to t else st to t.minusMinutes(habitUsed.toLong())
+                // 기준 기상 시각이 있으면 기상·준비는 이미 위에서 정했으니 출발 알림만 먼저
+                if (st == STAGE_RESCHEDULE || st == STAGE_WEATHER_EVE || (anchored && (st == STAGE_WAKE || st >= STAGE_STEP_BASE))) st to t
+                else st to t.minusMinutes(habitUsed.toLong())
             }
             // 화면에 보여 줄 '다음 울림' = 실제로 예약한 첫 알람 (계산식으로 다시 추정하지 않음)
             stagesShifted.filter { it.second.isAfter(now) && it.first != STAGE_RESCHEDULE && it.first != STAGE_WEATHER && it.first != STAGE_WEATHER_EVE }
@@ -596,5 +664,13 @@ class DepartureAlarmReceiver : BroadcastReceiver() {
                 " · 등록된 알람=${Prefs(context).alarms.any { it.id == id }}",
         )
         DepartureAlarm.onFire(context, id, stage, intent.getLongExtra("leaveAt", 0), intent.getIntExtra(DepartureAlarm.EXTRA_SNOOZE, 0))
+    }
+}
+
+/** [그 시각에 깨워 주세요] → 그날만 기상 시각 바꾸기 */
+class WakeOverrideReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getLongExtra("id", -1); if (id < 0) return
+        DepartureAlarm.setWakeOverride(context, id, intent.getLongExtra("day", 0), intent.getIntExtra("min", 0))
     }
 }
