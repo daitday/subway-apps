@@ -82,8 +82,15 @@ class SimulationTest {
     }
 
     /** 마지막 예약 로그 한 줄 */
+    /** 진단 로그는 백그라운드로 쓰이고 폴더가 프로세스 단위로 고정됨 → 그 폴더를 기다렸다 읽음 */
+    private fun logLines(): List<String> {
+        Thread.sleep(400)
+        return com.daitday.subwayalarm.data.AppLog.folder(app).listFiles()?.sortedBy { it.name }?.flatMap { it.readLines() }.orEmpty()
+    }
+
     private fun lastPlan(name: String): String? {
-        val dir = File(app.filesDir, "logs")
+        Thread.sleep(400)
+        val dir = com.daitday.subwayalarm.data.AppLog.folder(app)
         return dir.listFiles()?.sortedBy { it.name }?.flatMap { it.readLines() }
             ?.lastOrNull { it.contains("[알람] 예약 '$name'") }
     }
@@ -161,7 +168,7 @@ class SimulationTest {
         DepartureAlarm.schedule(c)
         val line = lastPlan("아침 기상"); check(line != null, "예약 로그")
         line?.let { invariants(it, a0.wakeAnchor) }
-        val ask = File(app.filesDir, "logs").listFiles()?.flatMap { it.readLines() }?.any { it.contains("보다 일찍 필요") } == true
+        val ask = logLines().any { it.contains("보다 일찍 필요") }
         r("   기준보다 일찍 필요 → 물어봄: $ask")
         assertTrue(issues.joinToString("\n"), issues.isEmpty())
     }
@@ -225,9 +232,20 @@ class SimulationTest {
         r("   AutoTrack 메서드: ${src.filter { !it.contains("$") }.sorted().joinToString()}")
         val now = LocalTime.now()
         r("   지금 ${now} · 평소 나서기 ±3시간 밖이면 시작 안 함 (로그 확인)")
+        vm.applyFavorite(fav)
+        val item = vm.newAlarmDraft().copy(id = 555, favoriteId = fav.id, days = Favorite.EVERYDAY, enabled = true)
+        prefs().autoTrack = listOf(item)
+        r("   자동 추적 항목: 평소 나서기 ${AlarmItem.hhmm(item.leaveMinute)} · ready ${item.readyMinute} → 기준 ${AlarmItem.hhmm(item.readyNearLeave().takeIf { it >= 0 } ?: item.leaveMinute)}")
         runCatching { AutoTrack.onEnter(app, fav.id) }.onFailure { r("   onEnter 예외: ${it}"); issues += "AutoTrack.onEnter 예외: $it" }
-        val log = File(app.filesDir, "logs").listFiles()?.flatMap { it.readLines() }?.filter { it.contains("[자동추적]") }?.takeLast(3)
-        r("   로그: ${log?.joinToString(" / ")}")
+        val log = logLines().filter { it.contains("[자동추적]") }.takeLast(3)
+        r("   로그: ${log.joinToString(" / ")}")
+        val usualMin = item.readyNearLeave().takeIf { it >= 0 } ?: item.leaveMinute
+        val diff = Math.abs(Math.floorMod(now.hour * 60 + now.minute - usualMin + 720, 1440) - 720)
+        if (diff > 180) check(log.any { it.contains("시작 안 함") }, "평소 시각 밖(${diff}분)이면 시작 안 함")
+        else check(log.any { it.contains("출발 감지") || it.contains("추적 중") }, "평소 시각 안(${diff}분)이면 시작")
+        // 아침 경로에 저녁 19:00이 남아 있어도 기준은 아침 나서기여야 함
+        val bad = item.copy(readyMinute = 19 * 60)
+        check(bad.readyNearLeave() < 0, "먼 나설 수 있는 시각(19:00)은 출발 인식 기준에서 제외")
         assertTrue(issues.joinToString("\n"), issues.isEmpty())
     }
 
