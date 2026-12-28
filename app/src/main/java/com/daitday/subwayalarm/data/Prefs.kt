@@ -331,12 +331,16 @@ class Prefs(context: Context) {
     /**
      * 날씨 항목을 뺀 평소 준비 항목에, 실제 아침 기록 비율을 적용 (자동 조정이 켜져 있고 기록이 3번 이상일 때).
      */
+    /** 직접 정한 준비 항목 합 (학습 반영 전) */
+    fun basePrepMinutes(items: List<RoutineItem>): Int = items.filterNot { it.isWeather }.sumOf { it.minutes }
+
     fun effectivePrep(items: List<RoutineItem>): List<RoutineItem> {
         val base = items.filterNot { it.isWeather }
         val learned = learnedPrepMinutes()
         val total = base.sumOf { it.minutes }
         if (!autoPrep || learned == null || total <= 0) return base
-        val k = learned.toDouble() / total
+        // 학습값은 직접 정한 준비시간 +15분까지만 (실제 기록엔 늦장·대기까지 섞여 있어 그대로 쓰면 새벽 알람이 됨)
+        val k = learned.coerceAtMost(total + PREP_LEARN_MAX).toDouble() / total
         return base.map { it.copy(minutes = Math.round(it.minutes * k).toInt().coerceAtLeast(1)) }
     }
 
@@ -368,6 +372,8 @@ class Prefs(context: Context) {
     }
 
     companion object {
+        /** 준비시간 학습으로 늘릴 수 있는 최대 분 */
+        const val PREP_LEARN_MAX = 15
         const val MAX_RECENT = 15
     }
 }

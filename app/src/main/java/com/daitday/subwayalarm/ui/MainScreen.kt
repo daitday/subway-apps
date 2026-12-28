@@ -811,7 +811,7 @@ private fun StatusBoard(
                 ) {
                     Text(
                         when {
-                            nextAlarm != null -> "⏰ ${dayWord(nextAlarm.second.toLocalDate())} ${hm(nextAlarm.second.toLocalTime())} ${if (nextAlarm.first.wakeOn) "기상" else "출발 알림"}"
+                            nextAlarm != null -> "⏰ ${dayWord(nextAlarm.second.toLocalDate())} ${hm(nextAlarm.second.toLocalTime())} ${if (vm.nextIsWake(nextAlarm.first)) "기상" else "출발 알림"}"
                             saved != null -> "⏰ 이 경로 알람 없음 · 만들기"
                             else -> "⏰ 경로를 저장하면 알람을 만들 수 있어요"
                         },

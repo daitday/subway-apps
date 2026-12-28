@@ -1015,8 +1015,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return alarms.filter { it.favoriteId == id }
     }
 
+    /** 다음 울림이 기상 알람인지 (아니면 5분 전·나서기 같은 출발 알림) */
+    fun nextIsWake(a: com.daitday.subwayalarm.data.AlarmItem): Boolean =
+        DepartureAlarm.scheduledNext(getApplication(), a)?.second?.let { it == DepartureAlarm.STAGE_WAKE } ?: a.wakeOn
+
     fun nextRouteAlarm(): Pair<com.daitday.subwayalarm.data.AlarmItem, java.time.LocalDateTime>? =
-        routeAlarms().filter { it.enabled }.mapNotNull { a -> DepartureAlarm.nextFirstRing(a)?.let { a to it } }.minByOrNull { it.second }
+        routeAlarms().filter { it.enabled }.mapNotNull { a -> DepartureAlarm.nextFirstRing(a, context = getApplication())?.let { a to it } }.minByOrNull { it.second }
 
     /** 지금 내 경로를 저장하고 그 id를 돌려줌 (알람에 쓰려고) */
     fun saveCurrentRoute(name: String): Long? {
@@ -1358,7 +1362,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "⏰ 7시간 52분 후에 깨워드릴게요" */
     fun untilText(a: com.daitday.subwayalarm.data.AlarmItem): String? {
-        val first = DepartureAlarm.nextFirstRing(a) ?: return null
+        val first = DepartureAlarm.nextFirstRing(a, context = getApplication()) ?: return null
         val mins = java.time.Duration.between(java.time.LocalDateTime.now(), first).toMinutes().coerceAtLeast(0)
         val d = mins / 1440; val h = (mins % 1440) / 60; val m = mins % 60
         val span = when {
@@ -1379,7 +1383,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 가장 가까운 알람 (메인 카드용) */
     fun nextAlarm(): Pair<com.daitday.subwayalarm.data.AlarmItem, java.time.LocalDateTime>? =
-        alarms.filter { it.enabled }.mapNotNull { a -> DepartureAlarm.nextFirstRing(a)?.let { a to it } }.minByOrNull { it.second }
+        alarms.filter { it.enabled }.mapNotNull { a -> DepartureAlarm.nextFirstRing(a, context = getApplication())?.let { a to it } }.minByOrNull { it.second }
 
     /** 시간 계획 카드의 바로가기 요약: 이 경로의 알람만 */
     fun alarmSummary(): String {

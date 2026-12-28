@@ -135,8 +135,31 @@ object DepartureAlarm {
         return null
     }
 
+    /** 실제로 예약해 둔 다음 울림 (시각, 단계). 지났거나 없으면 null */
+    fun scheduledNext(context: Context, a: AlarmItem, now: LocalDateTime = LocalDateTime.now()): Pair<LocalDateTime, Int>? {
+        val raw = context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).getString("nextRing_${a.id}", null) ?: return null
+        val (ms, st) = raw.split(",").let { (it.getOrNull(0)?.toLongOrNull() ?: return null) to (it.getOrNull(1)?.toIntOrNull() ?: return null) }
+        val t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDateTime()
+        return if (t.isAfter(now)) t to st else null
+    }
+
+    /** 학습한 준비시간이 직접 정한 것보다 15분 넘게 길면 일주일에 한 번 알려 줌 */
+    private fun maybeAskPrep(context: Context, a: AlarmItem, base: Int, learned: Int?) {
+        if (learned == null || base <= 0 || learned - base <= Prefs.PREP_LEARN_MAX) return
+        val sp = context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        if (now - sp.getLong("prepAsk_${a.id}", 0) < 7 * 24 * 3600_000L) return
+        sp.edit().putLong("prepAsk_${a.id}", now).apply()
+        com.daitday.subwayalarm.data.AppLog.i(context, "알람", "준비시간 확인 요청: 설정 ${base}분 · 실제 기록 ${learned}분")
+        Notifications.schedule(
+            context, "🧴 아침 준비가 실제로는 ${learned}분 걸려요",
+            "정해 둔 준비는 ${base}분이에요. 알람은 +${Prefs.PREP_LEARN_MAX}분까지만 반영해요. 실제에 맞추려면 ☰ → 알람 → 아침 준비에서 항목 시간을 바꿔 주세요",
+        )
+    }
+
     /** 다음에 울릴 첫 알람 시각 (목록·저장 안내용) */
-    fun nextFirstRing(a: AlarmItem, now: LocalDateTime = LocalDateTime.now()): LocalDateTime? {
+    fun nextFirstRing(a: AlarmItem, now: LocalDateTime = LocalDateTime.now(), context: Context? = null): LocalDateTime? {
+        context?.let { c -> scheduledNext(c, a, now)?.let { return it.first } }
         val leave = nextLeave(a, now) ?: return null
         val candidates = buildList {
             if (a.wakeOn) add(leave.minusMinutes(a.routineMin.toLong()))
@@ -167,12 +190,24 @@ object DepartureAlarm {
             val pr = predictFor(context, prefs, a, d0)
             val cal = a.favoriteId?.let { com.daitday.subwayalarm.data.Calibrator.extraMinFor(context, it, d0.dayOfWeek.value) } ?: 0
             val gd = a.favoriteId?.let { com.daitday.subwayalarm.data.Guard.extraMin(context, it, d0, weatherKindFor(prefs, it, d0)) } ?: 0
-            val early = (pr + cal + gd).coerceAtMost((MAX_EARLY - habit).coerceAtLeast(0))
-            val totalEarly = early + habit
+            // 🤖 예측은 구간 보정으로 이미 설명되는 지연을 빼고 남는 만큼만 (같은 지하철 지연을 두 번 세지 않게)
+            val prRest = (pr - cal).coerceAtLeast(0)
+            // 🧴 준비시간 학습으로 늘어난 분 (직접 정한 준비 대비, 최대 +15분)
+            val prepItems = a.prep ?: a.favoriteId?.let { id -> prefs.favorites().firstOrNull { it.id == id } }?.let { prefs.routePrepOf(it) } ?: prefs.currentPlanPrep()
+            val prepBase = prefs.basePrepMinutes(prepItems)
+            val prepLearned = prepFor(prefs, a).sumOf { it.minutes }
+            // ⛔ 학습으로 당기는 건 모두 합쳐 최대 30분: 준비 학습 → 조건·예측·보정 → 출발 습관 순으로 채움
+            var budget = MAX_EARLY
+            val prepX = (prepLearned - prepBase).coerceIn(0, budget); budget -= prepX
+            val early = (prRest + cal + gd).coerceAtMost(budget); budget -= early
+            val habitUsed = habit.coerceAtMost(budget)
+            val totalEarly = early + habitUsed + prepX
             val why = listOfNotNull(
-                gd.takeIf { it > 0 }?.let { "🛡 조건 ${it}분" }, pr.takeIf { it > 0 }?.let { "🤖 예측 ${it}분" },
-                cal.takeIf { it > 0 }?.let { "🤖 구간 보정 ${it}분" }, habit.takeIf { it > 0 }?.let { "🚪 출발 습관 ${it}분" },
-            ).joinToString(" · ") + (if (pr + cal + gd + habit > MAX_EARLY) " (최대 ${MAX_EARLY}분까지만)" else "")
+                gd.takeIf { it > 0 }?.let { "🛡 조건 ${it}분" }, prRest.takeIf { it > 0 }?.let { "🤖 예측 ${it}분" },
+                cal.takeIf { it > 0 }?.let { "🤖 구간 보정 ${it}분" }, habitUsed.takeIf { it > 0 }?.let { "🚪 출발 습관 ${it}분" },
+                prepX.takeIf { it > 0 }?.let { "🧴 준비 학습 +${it}분" },
+            ).joinToString(" · ") + (if (prRest + cal + gd + habit + (prepLearned - prepBase).coerceAtLeast(0) > MAX_EARLY) " (합쳐 최대 ${MAX_EARLY}분까지만)" else "")
+            maybeAskPrep(context, a, prepBase, prefs.learnedPrepMinutes())
             context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).edit()
                 .putString("wakeWhy_${a.id}", if (totalEarly >= 10) "평소보다 ${totalEarly}분 일찍: $why" else "").apply()
             val leave0 = baseLeave.minusMinutes(early.toLong())
@@ -185,7 +220,11 @@ object DepartureAlarm {
             val leave = if (readyAt != null && leave0.isBefore(readyAt)) readyAt else leave0
             val leaveMs = leave.atZone(zone).toInstant().toEpochMilli()
             // 이 알람의 준비 항목(씻기·식사…) + 그날 비·눈이면 날씨 항목만큼 더 일찍
-            val routine = prepFor(prefs, a).take(MAX_STEPS)
+            // 준비 항목: 학습값을 예산(prepX)만큼만 반영해 비례 조정
+            val routine = prepItems.filterNot { it.isWeather }.let { base ->
+                val tot = base.sumOf { it.minutes }
+                if (tot <= 0) base else base.map { it.copy(minutes = Math.round(it.minutes * (tot + prepX).toDouble() / tot).toInt().coerceAtLeast(1)) }
+            }.take(MAX_STEPS)
             val weatherExtra = Weather.extraFor(context, a, leave.toLocalDate())
             val wakeAt = leave.minusMinutes((routine.sumOf { it.minutes } + weatherExtra).toLong())
             val stages = buildList {
@@ -209,12 +248,18 @@ object DepartureAlarm {
                 } else add(STAGE_RESCHEDULE to leave)
             }
             // 🚪 출발 습관: 평소 늦게 나서는 만큼 기상·준비·5분 전·나서기 알람을 먼저 (나설 시각 자체는 그대로)
-            val stagesShifted = if (habit <= 0) stages else stages.map { (st, t) ->
-                if (st == STAGE_RESCHEDULE || st == STAGE_WEATHER_EVE) st to t else st to t.minusMinutes(habit.toLong())
+            val stagesShifted = if (habitUsed <= 0) stages else stages.map { (st, t) ->
+                if (st == STAGE_RESCHEDULE || st == STAGE_WEATHER_EVE) st to t else st to t.minusMinutes(habitUsed.toLong())
             }
+            // 화면에 보여 줄 '다음 울림' = 실제로 예약한 첫 알람 (계산식으로 다시 추정하지 않음)
+            stagesShifted.filter { it.second.isAfter(now) && it.first != STAGE_RESCHEDULE && it.first != STAGE_WEATHER && it.first != STAGE_WEATHER_EVE }
+                .minByOrNull { it.second }?.let { (st, t) ->
+                    context.getSharedPreferences("subway_alarm", Context.MODE_PRIVATE).edit()
+                        .putString("nextRing_${a.id}", "${t.atZone(zone).toInstant().toEpochMilli()},$st").apply()
+                }
             com.daitday.subwayalarm.data.AppLog.i(
                 context, "알람", "예약 '${a.name.ifBlank { "알람" }}'(id=${a.id}): 나서기 ${leave.toLocalDate()} ${leave.toLocalTime().withNano(0)}" +
-                    " (기본 ${baseLeave.toLocalTime().withNano(0)}${if (habit > 0) ", 출발 습관 알람 ${habit}분 먼저" else ""}${if (totalEarly > 0) " · 당김 $why" else ""}) · " +
+                    " (기본 ${baseLeave.toLocalTime().withNano(0)}${if (habitUsed > 0) ", 출발 습관 알람 ${habitUsed}분 먼저" else ""}${if (totalEarly > 0) " · 당김 $why" else ""}) · " +
                     stagesShifted.filter { it.second.isAfter(now) }.joinToString(", ") { "${stageName(it.first)} ${it.second.toLocalTime().withNano(0)}" },
             )
             for ((stage, time) in stagesShifted) {
