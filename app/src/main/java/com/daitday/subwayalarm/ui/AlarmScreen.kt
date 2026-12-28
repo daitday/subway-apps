@@ -328,11 +328,21 @@ fun AlarmEditScreen(vm: AppViewModel, id: Long?, onClose: () -> Unit) {
                         val wExtra = w?.let { calc.weatherExtra(it.kind) } ?: 0
                         val wakeShown = Math.floorMod(calc.wakeMinute - wExtra, 24 * 60)
                         CalcRow("⏰", "일어나기", wakeShown, strong = true, off = !draft.wakeOn)
-                        var t = wakeShown
-                        vm.effectivePrepOf(draft).forEach { item ->
-                            CalcRow(item.emoji, "${item.label} ${item.minutes}분", t, small = true)
-                            t += item.minutes
+                        // 기준 기상 시각이 있으면 알람 예약과 똑같이: 시간이 모자라면 준비를 비례해서 줄이고, 남으면 나서기에 맞춰 뒤로
+                        val prepList = vm.effectivePrepOf(draft)
+                        val prepTotal = prepList.sumOf { it.minutes }
+                        val avail = Math.floorMod(calc.leaveMinute - wakeShown, 24 * 60) - wExtra
+                        val k = if (calc.wakeAnchor >= 0 && prepTotal > 0 && avail < prepTotal) avail.coerceAtLeast(0).toDouble() / prepTotal else 1.0
+                        var t = if (calc.wakeAnchor >= 0 && k >= 1.0) Math.floorMod(calc.leaveMinute - prepTotal - wExtra, 24 * 60) else wakeShown
+                        prepList.forEach { item ->
+                            val m = Math.round(item.minutes * k).toInt()
+                            CalcRow(item.emoji, "${item.label} ${m}분", t, small = true)
+                            t = Math.floorMod(t + m, 24 * 60)
                         }
+                        if (k < 1.0) Text(
+                            "⏱ 기준 기상 시각에 맞추느라 준비를 ${prepTotal}분 → ${avail.coerceAtLeast(0)}분으로 줄여 안내해요",
+                            fontSize = 12.sp, color = AppColors.Lavender,
+                        )
                         if (wExtra > 0) {
                             CalcRow("🌂", "${w!!.note} 여유 ${wExtra}분", t, small = true)
                         }

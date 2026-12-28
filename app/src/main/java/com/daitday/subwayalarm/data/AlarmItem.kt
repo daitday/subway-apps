@@ -86,7 +86,9 @@ data class AlarmItem(
         var d = readyMinute - need
         if (d > 720) d -= 1440
         if (d < -720) d += 1440
-        return d.coerceAtLeast(0)
+        // 나서야 할 시각 뒤 3시간 안의 값만 (출근 알람에 남은 퇴근 18:30 같은 엉뚱한 값 때문에
+        //  나서기 09:10·버스 18:37로 계산되던 문제)
+        return if (d in 1..180) d else 0
     }
 
     /** 그날 실제로 쓸 오프셋: 나설 수 있는 시각보다 일찍 나서야 하면 그 시각으로 미룸 */

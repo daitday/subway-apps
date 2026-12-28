@@ -12,6 +12,34 @@ class App : Application() {
         runCatching { fixGuard541() }
         runCatching { com.daitday.subwayalarm.tracking.RideAsk.register(this) }
         runCatching { migrate560() }
+        runCatching { migrate561() }
+    }
+
+    /**
+     * 5.6.1: 5.6.0의 기준 기상 시각이 잘못된 나서기(먼 '나설 수 있는 시각' 탓)로 계산된 경우가 있어
+     * 고친 나서기 기준으로 한 번 다시 맞춤 (나서기 − 직접 정한 준비, 10분 단위)
+     */
+    private fun migrate561() {
+        val sp = getSharedPreferences("subway_alarm", MODE_PRIVATE)
+        if (sp.getBoolean("migrate561", false)) return
+        val prefs = com.daitday.subwayalarm.data.Prefs(this)
+        val favs = prefs.favorites()
+        val notes = mutableListOf<String>()
+        prefs.alarms = prefs.alarms.map { a ->
+            if (!a.wakeOn || a.wakeAnchor < 0 || !a.hasTarget) return@map a
+            val fav = a.favoriteId?.let { id -> favs.firstOrNull { it.id == id } }
+            val items = a.prep ?: fav?.let { prefs.routePrepOf(it) } ?: prefs.currentPlanPrep()
+            val raw = Math.floorMod(a.leaveMinute - prefs.basePrepMinutes(items), 24 * 60)
+            val anchor = ((raw + 9) / 10 * 10) % (24 * 60)
+            if (anchor != a.wakeAnchor) notes += "${a.name.ifBlank { "알람" }} ${com.daitday.subwayalarm.data.AlarmItem.hhmm(a.wakeAnchor)}→${com.daitday.subwayalarm.data.AlarmItem.hhmm(anchor)}"
+            a.copy(wakeAnchor = anchor)
+        }
+        sp.edit().putBoolean("migrate561", true).apply()
+        AppLog.i(this, "알람", "5.6.1 기준 기상 다시 맞춤: ${notes.joinToString().ifBlank { "변경 없음" }}")
+        if (notes.isNotEmpty()) com.daitday.subwayalarm.tracking.Notifications.schedule(
+            this, "⏰ 기준 기상 시각을 다시 맞췄어요", "${notes.joinToString()} · 알람 편집에서 바꿀 수 있어요",
+        )
+        runCatching { com.daitday.subwayalarm.tracking.DepartureAlarm.schedule(this) }
     }
 
     /**
