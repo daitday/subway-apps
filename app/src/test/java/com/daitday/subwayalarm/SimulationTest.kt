@@ -284,4 +284,26 @@ class SimulationTest {
         check(next?.dayOfWeek?.value == 1, "다음은 월요일")
         assertTrue(issues.joinToString("\n"), issues.isEmpty())
     }
+
+    @Test fun s12_기준보다_훨씬_일찍_필요하면_묻기() {
+        r("\n== S12 기준 기상 08:40인데 학습상 더 일찍 필요 → 혼자 안 바꾸고 물어봄 ==")
+        val vm = freshVm(); val fav = commute(false)
+        setupAlarm(vm, fav, anchor = 8 * 60 + 40)
+        val c: Context = app; val p = prefs(); val today = LocalDate.now()
+        repeat(3) { i -> val w = System.currentTimeMillis() - (i + 1) * 86_400_000L; p.recordWake(w); p.recordRealLeave(w + 76 * 60_000L) }
+        Guard.learn(c, fav.id, fav.title, today, "", late = 15, leaveDelay = 0, segOver = listOf("지하철" to 13), calibratedMin = 0)
+        DepartureAlarm.schedule(c)
+        val line = lastPlan("아침 기상"); check(line != null, "예약 로그")
+        line?.let { invariants(it, 8 * 60 + 40) }
+        val asked = logLines().any { it.contains("보다 일찍 필요") }
+        check(asked, "기준보다 10분 넘게 일찍 필요하면 물어봄 (로그)")
+        val posted = shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).allNotifications
+            .any { it.extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.contains("일어나야") == true }
+        r("   알림 표시: $posted (알림 권한 없으면 로그만)")
+        // 같은 날 다시 예약해도 또 묻지 않음
+        val before = logLines().count { it.contains("보다 일찍 필요") }
+        DepartureAlarm.schedule(c)
+        check(logLines().count { it.contains("보다 일찍 필요") } == before, "같은 내용은 한 번만 물어봄")
+        assertTrue(issues.joinToString("\n"), issues.isEmpty())
+    }
 }
