@@ -309,34 +309,44 @@ class StationTracker(
         val elapsed = (stopAt - anchorAt) / 1000.0
         // 이미 추정으로 넘긴 역이면 그 역에 정차한 것일 수 있음 (뒤로는 안 감)
         val minTarget = if (estimated && currentIndex > anchorIndex) currentIndex else currentIndex + 1
+        // 열차는 모든 역에 섬 → 정차 = '지금까지 관찰한 속도(stopPace)'로 봤을 때 가장 가까운 역.
+        // 첫 역 예상의 절반도 안 돼서 선 건 터널에서 앞차를 기다린 것으로 보고 무시.
+        // (예전: 계획 속도 기준으로만 맞춰서, 계획보다 빠른 열차는 정차를 '너무 이르다'며 버리거나
+        //  한 역 뒤로 잘못 붙여 도착 알림이 3~8분 늦게 울렸음)
         var k = anchorIndex
         var acc = 0.0
-        var j = 0
         var best = -1
         var bestErr = Double.MAX_VALUE
+        var firstExp = -1.0
         while (k < lastIndex && isSubwayRide(k)) {
-            acc += seg(k); j++
+            acc += seg(k) * stopPace
             val target = k + 1
-            val early = maxOf(EARLY_MIN_SEC, acc * EARLY_FRACTION)
-            val late = HOLD_MAX_SEC * minOf(j, HOLD_STACK) + LATE_GRACE_SEC
-            if (acc - early > elapsed) break
-            if (target >= minTarget && elapsed <= acc + late) {
-                val err = kotlin.math.abs(elapsed - (acc + EXP_HOLD_SEC * minOf(j, HOLD_STACK)))
+            if (firstExp < 0 && target >= minTarget) firstExp = acc
+            if (target >= minTarget) {
+                val err = kotlin.math.abs(elapsed - acc)
                 if (err < bestErr) { best = target; bestErr = err }
             }
+            if (acc > elapsed + seg(k) * stopPace) break
             k++
         }
-        if (best < 0) {
+        if (best < 0 || (firstExp > 0 && elapsed < firstExp * TUNNEL_HOLD_FRACTION)) {
             lastStopNote = "정차 무시: 역 사이(앞차 대기)로 봄 · 기준 ${route.stops[anchorIndex].station.name} +${elapsed.toInt()}초"
             return false
         }
+        // 관찰 속도 갱신 (계획 대비 실제, 0.6~1.5)
+        val planned = rideSec(anchorIndex, best).takeIf { it > 0 } ?: (anchorIndex until best).sumOf { seg(it) }
+        if (planned > 0) stopPace = (stopPace * 0.6 + (elapsed / planned) * 0.4).coerceIn(0.6, 1.5)
         trainStops++
-        lastStopNote = "정차 → ${route.stops[best].station.name} (기준 +${elapsed.toInt()}초)"
+        lastStopNote = "정차 → ${route.stops[best].station.name} (기준 +${elapsed.toInt()}초 · 속도 x${"%.2f".format(stopPace)})"
         currentIndex = best
         setAnchor(best, stopAt)
         estimated = true
         return true
     }
+
+    /** 정차 신호로 관찰한 지하철 속도 (계획 대비, 1.0 = 계획대로) */
+    var stopPace = 1.0
+        private set
 
     // ---------------- 5·6. 시간 ----------------
 
@@ -373,7 +383,7 @@ class StationTracker(
         while (idx < lastIndex) {
             // 지하철에서 내려 버스·걷기로 넘어가는 건 GPS가 살아 있으면 GPS로 확인
             if (alive && idx > currentIndex && !isSubwayRide(idx)) break
-            acc += seg(idx) * paceAt(idx)
+            acc += seg(idx) * paceAt(idx) * (if (isSubwayRide(idx)) stopPace else 1.0)
             if (isSubwayRide(idx)) {
                 j++
                 hold = if (trustStops) HOLD_MAX_SEC * minOf(j, HOLD_STACK) else EXP_HOLD_SEC * minOf(j, HOLD_STACK)
@@ -404,7 +414,7 @@ class StationTracker(
     /**
      * 🛏 하차 알림용 '빠를 수도 있는' 위치. 지하(GPS 없음)에서 시간으로만 추정할 때, 열차가 계획보다 빠르면
      * (급행·덜 붐비는 시간·보수적인 시간표) 추정이 실제보다 뒤처져 도착 알림이 내린 뒤에 울릴 수 있음
-     * → 계획보다 [FAST_FACTOR]만큼 빠르게 달린다고 봤을 때의 역 (정차 대기 없이), 추정 위치보다 최대 [SAFE_AHEAD]역 앞까지.
+     * → 계획보다 [FAST_FACTOR]만큼 빠르게 달린다고 봤을 때의 역 (정차 대기 없이), 
      * 늦게 깨우면 못 내리지만 1~2역 일찍 깨우는 건 괜찮다는 원칙.
      */
     fun safeIndex(nowMs: Long): Int {
@@ -414,11 +424,11 @@ class StationTracker(
         var idx = anchorIndex
         var acc = 0.0
         while (idx < lastIndex && isSubwayRide(idx)) {
-            acc += seg(idx) * FAST_FACTOR
+            acc += seg(idx) * stopPace * FAST_FACTOR
             if (acc > elapsed) break
             idx++
         }
-        return idx.coerceIn(currentIndex, minOf(lastIndex, currentIndex + SAFE_AHEAD))
+        return idx.coerceIn(currentIndex, lastIndex)
     }
 
     companion object {
@@ -448,8 +458,8 @@ class StationTracker(
         const val EARLY_FRACTION = 0.3
         /** 알림용 안전 위치: 계획보다 이 비율로 빨리 달린다고 가정 */
         const val FAST_FACTOR = 0.8
-        /** 안전 위치가 추정 위치보다 최대 몇 역 앞설 수 있는지 */
-        const val SAFE_AHEAD = 2
+        /** 다음 역 예상 시간의 이 비율도 안 돼서 선 정차는 터널 대기로 봄 */
+        const val TUNNEL_HOLD_FRACTION = 0.5
         const val EARLY_MIN_SEC = 20.0
         const val LATE_GRACE_SEC = 20.0
         /** 가속도: 조용해진 뒤 정차로 확인하기까지 (MotionSensors.STOP_CONFIRM_MS) */
