@@ -59,8 +59,13 @@ object TripAlerts {
     }
 
     /** 시간으로만 도착을 추정했을 때(GPS 미확인): 확인 요청 */
-    fun estimatedArrival(context: Context, target: String, sound: Boolean, unit: String = "역") {
+    fun estimatedArrival(context: Context, target: String, sound: Boolean, unit: String = "역", second: Boolean = false) {
         // GPS 없이 시간으로만 추정해도, 잠들어 지나치지 않게 끌 때까지 울림
+        if (second) return alightAlarm(
+            context, "🛏 지금쯤 $target · 이번 ${unit}일 가능성이 커요",
+            "보통 속도로 계산해도 도착할 때예요. 역 이름을 확인하고 내리세요. [끄기]로 멈춰요",
+            "지금쯤 ${place(target, unit)}입니다. 역 이름을 확인하고 내리세요.", sound,
+        )
         alightAlarm(
             context, "🛏 곧 $target · 내릴 준비하세요",
             "GPS가 약해 시간으로 계산했어요. 안내 방송·역 이름을 확인하고 내리세요. [끄기]로 멈춰요",
