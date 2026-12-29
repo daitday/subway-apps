@@ -246,6 +246,7 @@ class TrackingService : Service() {
             )
         }
         requestLocationUpdates()
+        holdCpu()
 
         tickJob?.cancel()
         tickJob = scope.launch {
@@ -932,8 +933,28 @@ class TrackingService : Service() {
         stopTracking()
     }
 
+    /**
+     * 🔋 화면이 꺼져도 CPU를 깨워 둠 (추적하는 동안만, 최대 4시간).
+     * 지하에선 GPS가 안 와서 CPU를 깨울 게 없는데, 그러면 10초마다 도는 시간 추정이 멈춰
+     * 잠든 사이 하차 알림이 늦게(또는 화면을 켤 때에야) 울릴 수 있었음.
+     */
+    private var cpuLock: android.os.PowerManager.WakeLock? = null
+
+    private fun holdCpu() {
+        runCatching {
+            val pm = getSystemService(POWER_SERVICE) as android.os.PowerManager
+            if (cpuLock == null) cpuLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "jigaknono:tracking").apply { setReferenceCounted(false) }
+            cpuLock?.acquire(4 * 3600_000L)
+        }.onFailure { log("CPU 깨우기 실패: ${it.message}") }
+    }
+
+    private fun releaseCpu() {
+        runCatching { cpuLock?.takeIf { it.isHeld }?.release() }
+    }
+
     private fun stopTracking() {
         log("추적 중지 (사용자/앱)")
+        releaseCpu()
         motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
         tickJob?.cancel()
@@ -955,6 +976,7 @@ class TrackingService : Service() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun onDestroy() {
+        releaseCpu()
         motion?.stop(); motion = null
         fused.removeLocationUpdates(callback)
         scope.cancel()
