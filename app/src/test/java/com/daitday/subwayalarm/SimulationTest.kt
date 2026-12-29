@@ -309,7 +309,7 @@ class SimulationTest {
 
     // ---------- 🛏 하차 지킴이 핵심: 지하(GPS 없음)에서 몇 정거장 전에 깨우는가 ----------
 
-    private data class RideResult(val warn2Lead: Double, val warn1Lead: Double, val arriveLag: Double)
+    private data class RideResult(val warn2Lead: Double, val warn1Lead: Double, val arriveLag: Double, val secondLag: Double = Double.NaN)
 
     /**
      * 지하철 [from]→[to]를 실제 속도 [f](계획 대비, 0.8 = 20% 빠름)로 달린다고 보고, 매 5초 tick.
@@ -331,10 +331,10 @@ class SimulationTest {
         // 계획 구간 시간에는 정차가 이미 들어 있음 → 실제 = 계획 × f
         for (i in 0 until last) arrive[i + 1] = arrive[i] + (segs[i] * f * 1000).toLong()
         val rnd = java.util.Random(seed.toLong())
-        var w2 = Double.NaN; var w1 = Double.NaN; var a0 = Double.NaN
+        var w2 = Double.NaN; var w1 = Double.NaN; var a0 = Double.NaN; var a1 = Double.NaN
         var t = t0
         val events = (1..last).map { it to arrive[it] + 8_000L }.toMutableList()
-        while (t < arrive[last] + 15 * 60_000L && a0.isNaN()) {
+        while (t < arrive[last] + 15 * 60_000L && (a0.isNaN() || a1.isNaN())) {
             t += 5_000L
             // 정차 감지
             events.filter { it.second in (t - 5_000L + 1)..t }.forEach { (i, at) ->
@@ -350,8 +350,9 @@ class SimulationTest {
             if (rem <= 2 && w2.isNaN()) w2 = (arrive[last - 2].coerceAtLeast(arrive[0]) - t) / 1000.0
             if (rem <= 1 && w1.isNaN()) w1 = (arrive[last - 1] - t) / 1000.0
             if (rem <= 0 && a0.isNaN()) a0 = (t - arrive[last]) / 1000.0
+            if (tr.currentIndex >= last && a1.isNaN()) a1 = (t - arrive[last]) / 1000.0
         }
-        return RideResult(w2, w1, a0)
+        return RideResult(w2, w1, a0, a1)
     }
 
     @Test fun s13_지하_하차알림_타이밍() {
@@ -364,7 +365,7 @@ class SimulationTest {
         for ((f, sp, g) in cases) {
             val res = ride("시청", "강변", f, sp, g)
             val name = "속도 ${"%.1f".format(f)}배 · 정차감지 ${(sp * 100).toInt()}% · GPS ${if (g == 0) "없음" else "${g}역마다"}"
-            r("   $name → 2전 ${res.warn2Lead.toInt()}초 · 1전 ${res.warn1Lead.toInt()}초 · 도착알림 ${res.arriveLag.toInt()}초 늦음")
+            r("   $name → 2전 ${res.warn2Lead.toInt()}초 · 1전 ${res.warn1Lead.toInt()}초 · 첫 하차알람 ${res.arriveLag.toInt()}초 · 두번째(보통 추정) ${res.secondLag.toInt()}초 (음수=도착 전)")
             // 잠들어도 못 내리는 일이 없으려면: 문 닫히기(도착+30초) 전에 '도착' 알림, 1정거장 전 알림은 그 역 도착 전후 1분 안
             check(!res.arriveLag.isNaN() && res.arriveLag <= 30, "$name: 도착 알림이 문 닫히기 전 (${res.arriveLag.toInt()}초)")
             check(!res.warn1Lead.isNaN() && res.warn1Lead >= -60, "$name: 1정거장 전 알림이 너무 늦지 않음 (${res.warn1Lead.toInt()}초)")
