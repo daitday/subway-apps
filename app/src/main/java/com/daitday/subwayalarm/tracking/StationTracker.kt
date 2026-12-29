@@ -82,6 +82,11 @@ class StationTracker(
 
     private fun setAnchor(index: Int, at: Long) { anchorIndex = index; anchorAt = at; currentAt = at }
 
+    /** 확실한 신호(GPS·역 진입·탑승)로 마지막으로 확인한 지점과 시각 — 정차 신호가 섞여 틀어져도 안전 위치의 바닥 */
+    private var hardIndex = 0
+    private var hardAt = startTimeMs
+    private fun setHard(index: Int, at: Long) { hardIndex = index; hardAt = at }
+
     /** 지금 지점([currentIndex])에 닿은 시각(확인 또는 추정). 남은 시간에서 '이미 지나온 만큼'을 빼는 데 씀 */
     private var currentAt = startTimeMs
 
@@ -211,6 +216,7 @@ class StationTracker(
         currentIndex = best
         confirmedIndex = best
         setAnchor(best, nowMs)
+        setHard(best, nowMs)
         // 학습용 '그곳에 닿은 시각'은 가까이서 잡힌 것만 (지하철역 900m 밖에서 잡혀도 위치 추적엔 쓰지만,
         // 시간 측정엔 쓰면 환승 걷기·출구 나오는 시간이 섞여서 구간 시간이 크게 부풀었음)
         val strict = if (route.stops[best].station.isBus) STRICT_BUS_M else STRICT_SUBWAY_M
@@ -257,6 +263,7 @@ class StationTracker(
         currentIndex = index
         confirmedIndex = index
         setAnchor(index, nowMs)   // 이 시각부터 대기 + 탑승
+        setHard(index, nowMs)
         firstSeen.putIfAbsent(index, nowMs)
         estimated = false
         awaitingFirstFix = false
@@ -272,12 +279,14 @@ class StationTracker(
             awaitingFirstFix = false
             estimated = currentIndex != confirmedIndex
             setAnchor(currentIndex, nowMs - (waitAt(currentIndex) * 1000).toLong())
+            setHard(currentIndex, nowMs - (waitAt(currentIndex) * 1000).toLong())
             rideIndex = currentIndex; rideAt = nowMs
             return true
         }
         // 승차 지점에서 기다리던 중이면(아직 출발 전) 대기 시간을 실제로 맞춤
         if (isRideStart(currentIndex) && anchorIndex == currentIndex) {
             setAnchor(currentIndex, nowMs - (waitAt(currentIndex) * 1000).toLong())
+            setHard(currentIndex, nowMs - (waitAt(currentIndex) * 1000).toLong())
             rideIndex = currentIndex; rideAt = nowMs
             return true
         }
@@ -359,6 +368,7 @@ class StationTracker(
             // 아무 신호도 없이 시간이 지남 → 계획대로 승차 지점에 도착해 탔다고 가정
             awaitingFirstFix = false
             setAnchor(currentIndex, plannedArriveAtMs)
+            setHard(currentIndex, plannedArriveAtMs)
             estimated = true
         }
         if (!estimateWhenNoFix || currentIndex >= lastIndex) return false
@@ -423,15 +433,21 @@ class StationTracker(
     fun safeIndex(nowMs: Long): Int {
         if (awaitingFirstFix || currentIndex >= lastIndex || !isSubwayRide(currentIndex)) return currentIndex
         if (!estimated && gpsAlive(nowMs)) return currentIndex
-        val elapsed = (nowMs - anchorAt) / 1000.0
-        var idx = anchorIndex
-        var acc = 0.0
-        while (idx < lastIndex && isSubwayRide(idx)) {
-            acc += seg(idx) * stopPace * FAST_FACTOR
-            if (acc > elapsed) break
-            idx++
+        // ① 마지막 기준점(정차 신호 포함)에서 관찰 속도의 80%로  ② 마지막 확실한 신호에서 계획 속도의 80%로 — 더 앞선 쪽
+        fun ahead(fromIdx: Int, fromAt: Long, pace: Double): Int {
+            val elapsed = (nowMs - fromAt) / 1000.0
+            var idx = fromIdx
+            var acc = 0.0
+            while (idx < lastIndex && (idx == fromIdx || isSubwayRide(idx)) && isSubwayRide(idx)) {
+                acc += seg(idx) * pace * FAST_FACTOR
+                if (acc > elapsed) break
+                idx++
+            }
+            return idx
         }
-        return idx.coerceIn(currentIndex, lastIndex)
+        val a = ahead(anchorIndex, anchorAt, stopPace)
+        val h = if (hardIndex <= currentIndex && isSubwayRide(hardIndex)) ahead(hardIndex, hardAt, 1.0) else currentIndex
+        return maxOf(a, h).coerceIn(currentIndex, lastIndex)
     }
 
     companion object {
