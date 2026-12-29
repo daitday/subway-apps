@@ -328,7 +328,8 @@ class SimulationTest {
         val dwell = 30_000L
         // 실제 도착 시각 (역마다 30초 정차 포함)
         val arrive = LongArray(r.stops.size); arrive[0] = t0
-        for (i in 0 until last) arrive[i + 1] = arrive[i] + (segs[i] * f * 1000).toLong() + (if (i > 0) dwell else 0)
+        // 계획 구간 시간에는 정차가 이미 들어 있음 → 실제 = 계획 × f
+        for (i in 0 until last) arrive[i + 1] = arrive[i] + (segs[i] * f * 1000).toLong()
         val rnd = java.util.Random(seed.toLong())
         var w2 = Double.NaN; var w1 = Double.NaN; var a0 = Double.NaN
         var t = t0
@@ -344,7 +345,8 @@ class SimulationTest {
                 }
             }
             tr.onTick(t)
-            val rem = last - tr.currentIndex
+            // 앱과 똑같이: 알림은 추정 위치와 '빠를 수도 있는' 안전 위치 중 앞선 쪽 기준
+            val rem = last - maxOf(tr.currentIndex, tr.safeIndex(t))
             if (rem <= 2 && w2.isNaN()) w2 = (arrive[last - 2].coerceAtLeast(arrive[0]) - t) / 1000.0
             if (rem <= 1 && w1.isNaN()) w1 = (arrive[last - 1] - t) / 1000.0
             if (rem <= 0 && a0.isNaN()) a0 = (t - arrive[last]) / 1000.0
@@ -357,7 +359,7 @@ class SimulationTest {
         r("   (2정거장/1정거장 전 값 = 그 역 실제 도착보다 몇 초 앞서 알렸나, 음수면 이미 지난 뒤 · 도착 값 = 실제 도착보다 몇 초 늦게 알렸나)")
         val cases = listOf(
             Triple(1.0, 0.0, 0), Triple(0.8, 0.0, 0), Triple(0.7, 0.0, 0), Triple(1.3, 0.0, 0),
-            Triple(0.8, 1.0, 0), Triple(0.8, 0.5, 0), Triple(1.3, 1.0, 0), Triple(0.8, 0.0, 4),
+            Triple(0.8, 1.0, 0), Triple(0.8, 0.5, 0), Triple(0.7, 1.0, 0), Triple(1.3, 1.0, 0), Triple(0.8, 0.0, 4), Triple(1.0, 1.0, 0),
         )
         for ((f, sp, g) in cases) {
             val res = ride("시청", "강변", f, sp, g)
@@ -366,6 +368,7 @@ class SimulationTest {
             // 잠들어도 못 내리는 일이 없으려면: 문 닫히기(도착+30초) 전에 '도착' 알림, 1정거장 전 알림은 그 역 도착 전후 1분 안
             check(!res.arriveLag.isNaN() && res.arriveLag <= 30, "$name: 도착 알림이 문 닫히기 전 (${res.arriveLag.toInt()}초)")
             check(!res.warn1Lead.isNaN() && res.warn1Lead >= -60, "$name: 1정거장 전 알림이 너무 늦지 않음 (${res.warn1Lead.toInt()}초)")
+            check(res.arriveLag >= -900, "$name: 너무 일찍(15분 넘게) 깨우지 않음 (${res.arriveLag.toInt()}초)")
         }
         assertTrue(issues.joinToString("\n"), issues.isEmpty())
     }
