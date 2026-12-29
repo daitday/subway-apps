@@ -425,9 +425,28 @@ class SimulationTest {
             val res = busRide(g, f, acc)
             val name = "GPS ${g}초마다 · 속도 ${"%.1f".format(f)}배 · 정확도 ${acc.toInt()}m"
             r("   $name → 1전 ${if (res.warn1Lead.isNaN()) "없음" else "${res.warn1Lead.toInt()}초"} · 도착 ${if (res.arriveLag.isNaN()) "안 울림" else "${res.arriveLag.toInt()}초"}")
-            if (g <= 60) check(!res.arriveLag.isNaN() && res.arriveLag <= 20, "$name: 문 닫히기 전 도착 알림")
+            if (g <= 120) check(!res.arriveLag.isNaN() && res.arriveLag <= 20, "$name: 문 닫히기 전 도착 알림")
             else if (res.arriveLag.isNaN() || res.arriveLag > 20) r("   ⚠ $name: 위치가 드물면 늦음 (${res.arriveLag.toInt()}초)")
         }
+        assertTrue(issues.joinToString("\n"), issues.isEmpty())
+    }
+
+    @Test fun s15_버스_정류장에서_오래_기다림() {
+        r("\n== S15 🚌 타는 정류장에서 버스를 15분 기다림 (위치 2분마다) → 오알림 없어야 ==")
+        val stops = (0 until 8).map { i -> com.daitday.subwayalarm.data.BusStop("정류장$i", 37.50 + i * 0.0036, 127.00) }
+        val leg = com.daitday.subwayalarm.data.BusLeg("sim", "r1", "99", "간선", 0xFF3366FF, stops)
+        val b = Plan(listOf(PlanLeg.Bus(1L, leg))).build(SubwayData.get(app))
+        val tr = com.daitday.subwayalarm.tracking.StationTracker(b.route!!, true, b.expectedSegmentSeconds(emptyMap()), DoubleArray(8), 1_000_000L, 1_000_000L, 1_000_000L)
+        var t = 1_000_000L
+        var worst = 0
+        while (t < 1_000_000L + 15 * 60_000L) {
+            t += 5_000L
+            if ((t - 1_000_000L) % 120_000L == 0L) tr.onLocation(37.50, 127.00, 15f, t)
+            tr.onTick(t)
+            worst = maxOf(worst, tr.currentIndex, tr.safeIndex(t))
+        }
+        r("   기다리는 동안 가장 앞선 위치: #$worst")
+        check(worst == 0, "기다리는 동안 앞으로 가지 않음 (#$worst)")
         assertTrue(issues.joinToString("\n"), issues.isEmpty())
     }
 }
