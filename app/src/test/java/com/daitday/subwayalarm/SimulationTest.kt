@@ -375,4 +375,59 @@ class SimulationTest {
         }
         assertTrue(issues.joinToString("\n"), issues.isEmpty())
     }
+
+    // ---------- 🚌 버스 하차: GPS가 드문드문 올 때 (화면 꺼짐·절전으로 위치 간격이 늘어남) ----------
+
+    private fun busRide(gpsSec: Int, f: Double, acc: Float, seed: Int = 7): RideResult {
+        val n = 15
+        val stops = (0 until n).map { i -> com.daitday.subwayalarm.data.BusStop("정류장$i", 37.50 + i * 0.0036, 127.00) } // 약 400m 간격
+        val leg = com.daitday.subwayalarm.data.BusLeg("sim", "r1", "99", "간선", 0xFF3366FF, stops)
+        val b = Plan(listOf(PlanLeg.Bus(1L, leg))).build(SubwayData.get(app))
+        val r = b.route!!
+        val segs = b.expectedSegmentSeconds(emptyMap())
+        val waits = DoubleArray(r.stops.size)
+        val t0 = 1_000_000L
+        val tr = com.daitday.subwayalarm.tracking.StationTracker(r, true, segs, waits, t0, t0, t0)
+        tr.onBoarded(t0)
+        val last = r.stops.lastIndex
+        val arrive = LongArray(r.stops.size); arrive[0] = t0
+        for (i in 0 until last) arrive[i + 1] = arrive[i] + (segs[i] * f * 1000).toLong()
+        val secPerDeg = (arrive[last] - arrive[0]) / 1000.0 / (stops.last().lat - stops.first().lat)
+        // 실제 위치: 정류장 사이 선형, 마지막 뒤로도 같은 속도로 계속 감 (못 내린 경우)
+        fun latAt(t: Long): Double {
+            if (t >= arrive[last]) return stops.last().lat + (t - arrive[last]) / 1000.0 / secPerDeg
+            val i = (0 until last).first { t < arrive[it + 1] }
+            val k = (t - arrive[i]).toDouble() / (arrive[i + 1] - arrive[i])
+            return stops[i].lat + k * (stops[i + 1].lat - stops[i].lat)
+        }
+        val rnd = java.util.Random(seed.toLong())
+        var w1 = Double.NaN; var a0 = Double.NaN
+        var t = t0; var nextFix = t0 + gpsSec * 1000L
+        while (t < arrive[last] + 15 * 60_000L && a0.isNaN()) {
+            t += 5_000L
+            if (t >= nextFix) {
+                nextFix += gpsSec * 1000L
+                val noise = (rnd.nextGaussian() * acc / 2) / 111_000.0
+                tr.onLocation(latAt(t) + noise, 127.00, acc, t)
+            }
+            tr.onTick(t)
+            val rem = last - maxOf(tr.currentIndex, tr.safeIndex(t))
+            if (rem <= 1 && w1.isNaN()) w1 = (arrive[last - 1] - t) / 1000.0
+            if (rem <= 0 && a0.isNaN()) a0 = (t - arrive[last]) / 1000.0
+        }
+        return RideResult(Double.NaN, w1, a0)
+    }
+
+    @Test fun s14_버스_하차_GPS_간격() {
+        r("\n== S14 🚌 버스 하차: GPS 간격·교통 속도별 (정류장 400m 간격, 내릴 곳 지나쳐도 계속 달림) ==")
+        r("   (1전 = 직전 정류장 실제 도착보다 몇 초 앞서 알렸나 · 도착 = 실제 도착보다 몇 초 늦게 · 버스 문 닫힘 ≈ 도착 +20초)")
+        for (g in listOf(10, 30, 60, 120, 300)) for (f in listOf(0.7, 1.0, 1.5)) for (acc in listOf(20f, 80f)) {
+            val res = busRide(g, f, acc)
+            val name = "GPS ${g}초마다 · 속도 ${"%.1f".format(f)}배 · 정확도 ${acc.toInt()}m"
+            r("   $name → 1전 ${if (res.warn1Lead.isNaN()) "없음" else "${res.warn1Lead.toInt()}초"} · 도착 ${if (res.arriveLag.isNaN()) "안 울림" else "${res.arriveLag.toInt()}초"}")
+            if (g <= 60) check(!res.arriveLag.isNaN() && res.arriveLag <= 20, "$name: 문 닫히기 전 도착 알림")
+            else if (res.arriveLag.isNaN() || res.arriveLag > 20) r("   ⚠ $name: 위치가 드물면 늦음 (${res.arriveLag.toInt()}초)")
+        }
+        assertTrue(issues.joinToString("\n"), issues.isEmpty())
+    }
 }
