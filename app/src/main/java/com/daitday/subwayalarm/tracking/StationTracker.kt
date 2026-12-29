@@ -379,6 +379,7 @@ class StationTracker(
         var hold = 0.0
         var j = 0
         var reached = 0.0   // idx에 닿은 것으로 보는 시각(기준점 + 초)
+        var reachedUsual = 0.0   // 같은 곳에 '보통 지연'으로 닿았을 시각 (정차 신호를 놓쳤을 때 기준점)
         val alive = gpsAlive(nowMs)
         while (idx < lastIndex) {
             // 지하철에서 내려 버스·걷기로 넘어가는 건 GPS가 살아 있으면 GPS로 확인
@@ -390,6 +391,7 @@ class StationTracker(
             }
             if (acc + hold > elapsed) break
             reached = acc + hold
+            reachedUsual = acc + EXP_HOLD_SEC * minOf(j, HOLD_STACK)
             idx++
         }
         if (idx > currentIndex) {
@@ -400,7 +402,8 @@ class StationTracker(
             if (trustStops) {
                 trainStops = 0
                 lastStopNote = "정차 신호를 놓쳐 시간 추정으로 전환"
-                setAnchor(idx, nowMs - (EXP_HOLD_SEC * 1000).toLong())
+                // 기준점은 '지금'이 아니라 보통 속도로 그 역에 닿았을 시각 (최대 지연을 기다린 만큼 뒤처지지 않게)
+                setAnchor(idx, anchorAt + (reachedUsual * 1000).toLong())
             } else {
                 currentAt = anchorAt + (reached * 1000).toLong()
             }
