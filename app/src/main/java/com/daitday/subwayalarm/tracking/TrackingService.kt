@@ -399,7 +399,14 @@ class TrackingService : Service() {
         when {
             // 시간 추정으로만 내릴 곳에 '도착'한 경우: 확정 알람 대신 확인 요청. GPS가 확인하면 그때 확정 알람.
             rem == 0 && (t.estimated || safeIdx > idx) -> {
+                // 빠른 열차 대비로 일찍 깨운 뒤, 보통 속도 추정으로도 도착할 때 한 번 더 (다시 잠들어 지나치지 않게)
+                if (idx >= legEnd && firedAlerts.contains("$k-early") && firedAlerts.add("$k-est2")) {
+                    log("시간 추정으로 '${target.name}' 도착 예상 (두 번째 알림)")
+                    TripAlerts.estimatedArrival(this, target.name, sound, unit)
+                    return
+                }
                 if (firedAlerts.add("$k-est")) {
+                    if (idx < legEnd) firedAlerts += "$k-early"
                     firedAlerts += listOf("$k-1", "$k-2")
                     estAlertAt[k] = SystemClock.elapsedRealtime()
                     log("시간 추정으로 '${target.name}' 곧 도착 알림")
