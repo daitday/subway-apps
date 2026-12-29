@@ -306,4 +306,67 @@ class SimulationTest {
         check(logLines().count { it.contains("보다 일찍 필요") } == before, "같은 내용은 한 번만 물어봄")
         assertTrue(issues.joinToString("\n"), issues.isEmpty())
     }
+
+    // ---------- 🛏 하차 지킴이 핵심: 지하(GPS 없음)에서 몇 정거장 전에 깨우는가 ----------
+
+    private data class RideResult(val warn2Lead: Double, val warn1Lead: Double, val arriveLag: Double)
+
+    /**
+     * 지하철 [from]→[to]를 실제 속도 [f](계획 대비, 0.8 = 20% 빠름)로 달린다고 보고, 매 5초 tick.
+     * [stopsSeen] = 정차 감지(가속도)가 잡히는 비율, [gpsEvery] = 몇 역마다 지상 GPS가 잡히는지 (0 = 없음)
+     * 반환: 2정거장 전 알림이 실제 '도착 몇 초 전'에 왔는지, 1정거장 전, 도착 알림이 실제 도착보다 몇 초 늦었는지
+     */
+    private fun ride(from: String, to: String, f: Double, stopsSeen: Double, gpsEvery: Int, seed: Int = 1): RideResult {
+        val b = Plan(listOf(PlanLeg.Subway(1L, from, to))).build(SubwayData.get(app))
+        val r = b.route!!
+        val segs = b.expectedSegmentSeconds(emptyMap())
+        val waits = DoubleArray(r.stops.size)
+        val t0 = 1_000_000L
+        val tr = com.daitday.subwayalarm.tracking.StationTracker(r, true, segs, waits, t0, t0, t0)
+        tr.onBoarded(t0)
+        val last = r.stops.lastIndex
+        val dwell = 30_000L
+        // 실제 도착 시각 (역마다 30초 정차 포함)
+        val arrive = LongArray(r.stops.size); arrive[0] = t0
+        for (i in 0 until last) arrive[i + 1] = arrive[i] + (segs[i] * f * 1000).toLong() + (if (i > 0) dwell else 0)
+        val rnd = java.util.Random(seed.toLong())
+        var w2 = Double.NaN; var w1 = Double.NaN; var a0 = Double.NaN
+        var t = t0
+        val events = (1..last).map { it to arrive[it] + 8_000L }.toMutableList()
+        while (t < arrive[last] + 15 * 60_000L && a0.isNaN()) {
+            t += 5_000L
+            // 정차 감지
+            events.filter { it.second in (t - 5_000L + 1)..t }.forEach { (i, at) ->
+                if (rnd.nextDouble() < stopsSeen) tr.onTrainStop(at)
+                if (gpsEvery > 0 && i % gpsEvery == 0) {
+                    val st = r.stops[i].station
+                    tr.onLocation(st.lat, st.lon, 30f, at)
+                }
+            }
+            tr.onTick(t)
+            val rem = last - tr.currentIndex
+            if (rem <= 2 && w2.isNaN()) w2 = (arrive[last - 2].coerceAtLeast(arrive[0]) - t) / 1000.0
+            if (rem <= 1 && w1.isNaN()) w1 = (arrive[last - 1] - t) / 1000.0
+            if (rem <= 0 && a0.isNaN()) a0 = (t - arrive[last]) / 1000.0
+        }
+        return RideResult(w2, w1, a0)
+    }
+
+    @Test fun s13_지하_하차알림_타이밍() {
+        r("\n== S13 🛏 지하에서 GPS 없이: 실제 속도가 계획과 다를 때 하차 알림 타이밍 ==")
+        r("   (2정거장/1정거장 전 값 = 그 역 실제 도착보다 몇 초 앞서 알렸나, 음수면 이미 지난 뒤 · 도착 값 = 실제 도착보다 몇 초 늦게 알렸나)")
+        val cases = listOf(
+            Triple(1.0, 0.0, 0), Triple(0.8, 0.0, 0), Triple(0.7, 0.0, 0), Triple(1.3, 0.0, 0),
+            Triple(0.8, 1.0, 0), Triple(0.8, 0.5, 0), Triple(1.3, 1.0, 0), Triple(0.8, 0.0, 4),
+        )
+        for ((f, sp, g) in cases) {
+            val res = ride("시청", "강변", f, sp, g)
+            val name = "속도 ${"%.1f".format(f)}배 · 정차감지 ${(sp * 100).toInt()}% · GPS ${if (g == 0) "없음" else "${g}역마다"}"
+            r("   $name → 2전 ${res.warn2Lead.toInt()}초 · 1전 ${res.warn1Lead.toInt()}초 · 도착알림 ${res.arriveLag.toInt()}초 늦음")
+            // 잠들어도 못 내리는 일이 없으려면: 문 닫히기(도착+30초) 전에 '도착' 알림, 1정거장 전 알림은 그 역 도착 전후 1분 안
+            check(!res.arriveLag.isNaN() && res.arriveLag <= 30, "$name: 도착 알림이 문 닫히기 전 (${res.arriveLag.toInt()}초)")
+            check(!res.warn1Lead.isNaN() && res.warn1Lead >= -60, "$name: 1정거장 전 알림이 너무 늦지 않음 (${res.warn1Lead.toInt()}초)")
+        }
+        assertTrue(issues.joinToString("\n"), issues.isEmpty())
+    }
 }
