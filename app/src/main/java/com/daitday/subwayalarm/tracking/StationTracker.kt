@@ -401,6 +401,26 @@ class StationTracker(
 
     val remaining: Int get() = lastIndex - currentIndex
 
+    /**
+     * 🛏 하차 알림용 '빠를 수도 있는' 위치. 지하(GPS 없음)에서 시간으로만 추정할 때, 열차가 계획보다 빠르면
+     * (급행·덜 붐비는 시간·보수적인 시간표) 추정이 실제보다 뒤처져 도착 알림이 내린 뒤에 울릴 수 있음
+     * → 계획보다 [FAST_FACTOR]만큼 빠르게 달린다고 봤을 때의 역 (정차 대기 없이), 추정 위치보다 최대 [SAFE_AHEAD]역 앞까지.
+     * 늦게 깨우면 못 내리지만 1~2역 일찍 깨우는 건 괜찮다는 원칙.
+     */
+    fun safeIndex(nowMs: Long): Int {
+        if (awaitingFirstFix || currentIndex >= lastIndex || !isSubwayRide(currentIndex)) return currentIndex
+        if (!estimated && gpsAlive(nowMs)) return currentIndex
+        val elapsed = (nowMs - anchorAt) / 1000.0
+        var idx = anchorIndex
+        var acc = 0.0
+        while (idx < lastIndex && isSubwayRide(idx)) {
+            acc += seg(idx) * FAST_FACTOR
+            if (acc > elapsed) break
+            idx++
+        }
+        return idx.coerceIn(currentIndex, minOf(lastIndex, currentIndex + SAFE_AHEAD))
+    }
+
     companion object {
         const val MAX_USABLE_ACCURACY_M = 2000f
         /** 이 정도 정확도면 '지금 어디 있는지' 믿을 수 있음 */
@@ -424,7 +444,12 @@ class StationTracker(
         const val HOLD_STACK = 3
         /** 보통 지연 (역당) */
         const val EXP_HOLD_SEC = 15.0
-        const val EARLY_FRACTION = 0.12
+        /** 정차가 계획보다 이만큼 일찍 와도 '그 역 정차'로 인정 (빠른 열차를 놓치지 않게, 0.12 → 0.3) */
+        const val EARLY_FRACTION = 0.3
+        /** 알림용 안전 위치: 계획보다 이 비율로 빨리 달린다고 가정 */
+        const val FAST_FACTOR = 0.8
+        /** 안전 위치가 추정 위치보다 최대 몇 역 앞설 수 있는지 */
+        const val SAFE_AHEAD = 2
         const val EARLY_MIN_SEC = 20.0
         const val LATE_GRACE_SEC = 20.0
         /** 가속도: 조용해진 뒤 정차로 확인하기까지 (MotionSensors.STOP_CONFIRM_MS) */
