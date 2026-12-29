@@ -79,6 +79,7 @@ class StationTracker(
 
     /** i → i+1 이 지하철 탑승 구간인지 */
     fun isSubwayRide(i: Int) = i in 0 until lastIndex && !route.isWalk(i) && !route.stops[i + 1].station.isBus
+    fun isBusRide(i: Int) = i in 0 until lastIndex && !route.isWalk(i) && route.stops[i].station.isBus && route.stops[i + 1].station.isBus
 
     private fun setAnchor(index: Int, at: Long) { anchorIndex = index; anchorAt = at; currentAt = at }
 
@@ -478,7 +479,23 @@ class StationTracker(
      * 늦게 깨우면 못 내리지만 1~2역 일찍 깨우는 건 괜찮다는 원칙.
      */
     fun safeIndex(nowMs: Long): Int {
-        if (awaitingFirstFix || currentIndex >= lastIndex || !isSubwayRide(currentIndex)) return currentIndex
+        if (awaitingFirstFix || currentIndex >= lastIndex) return currentIndex
+        // 🚌 버스: 위치가 드문드문 오면(화면 꺼짐·절전) 다음 위치를 기다리는 사이 내릴 곳을 지나칠 수 있음
+        //  → 마지막 위치에서 관찰한 속도의 80%로 앞서 본 정류장 (위치가 오면 그 위치로 바로 바로잡음)
+        if (isBusRide(currentIndex)) {
+            // 타는 정류장에서 기다리는 중이면 앞서 보지 않음 (버스가 늦게 와도 '도착' 오알림 없게) — 한 정류장이라도 지난 뒤부터
+            if (isRideStart(currentIndex) || lastFixAt <= 0 || nowMs - lastFixAt < BUS_SAFE_AFTER_MS) return currentIndex
+            val elapsed = (nowMs - lastFixAt) / 1000.0
+            var idx = currentIndex
+            var acc = 0.0
+            while (idx < lastIndex && isBusRide(idx)) {
+                acc += seg(idx) * paceAt(idx) * FAST_FACTOR
+                if (acc > elapsed) break
+                idx++
+            }
+            return idx.coerceIn(currentIndex, lastIndex)
+        }
+        if (!isSubwayRide(currentIndex)) return currentIndex
         if (!estimated && gpsAlive(nowMs)) return currentIndex
         // ① 마지막 기준점(정차 신호 포함)에서 관찰 속도의 80%로  ② 마지막 확실한 신호에서 계획 속도의 80%로 — 더 앞선 쪽
         fun ahead(fromIdx: Int, fromAt: Long, pace: Double): Int {
@@ -503,6 +520,8 @@ class StationTracker(
         const val GOOD_FIX_ACCURACY_M = 100f
         /** 마지막 정확한 GPS가 이 안이면 GPS가 살아 있다고 봄 */
         const val GPS_FRESH_MS = 90_000L
+        /** 버스에서 마지막 위치 뒤 이만큼 지나면 안전 위치로 앞서 봄 */
+        const val BUS_SAFE_AFTER_MS = 20_000L
         /** 남은 시간에서 지나온 시간을 뺄 때 구간 계획의 몇 %까지 */
         const val SPENT_CAP = 0.9
         /** 시간 측정에 쓸 만큼 가까이서 잡힌 것 */
