@@ -197,7 +197,21 @@ class StationTracker(
             val d = SubwayData.distanceMeters(lat, lon, st.lat, st.lon)
             if (d <= radius && d < bestDist) { best = i; bestDist = d }
         }
-        if (best < 0) return false
+        if (best < 0) {
+            // 정류장 사이에서 잡힌 위치가 이미 다음 정류장(들)을 '지나친' 곳이면 그 정류장까지 지나간 것으로
+            // (버스가 위치 간격 사이에 내릴 곳을 지나치면, 위치가 계속 와서 시간 추정도 멈춰 있어 알림이 영영 안 울리던 문제)
+            val passed = passedIndex(lat, lon, accuracy, searchFrom)
+            if (passed <= currentIndex) return false
+            lastFixAt = nowMs
+            currentIndex = passed
+            confirmedIndex = passed
+            setAnchor(passed, nowMs)
+            setHard(passed, nowMs)
+            estimated = false
+            awaitingFirstFix = false
+            lastStopNote = "위치가 ${route.stops[passed].station.name}을(를) 지난 곳 → 지나친 것으로 봄"
+            return true
+        }
         lastFixAt = nowMs
 
         // 첫 버스를 탄 순간을 못 잡았는데 그 버스의 다음 정류장들에서 잡힘 → 탑승 시각 역산
@@ -312,6 +326,39 @@ class StationTracker(
      * 범위 안에 있어요. 정차가 잡히면 이 범위에 드는 역 중 '계획 + 보통 지연(역당 15초)'에 가장 가까운 역으로 정하고,
      * 범위보다 이른 정차는 터널에서 앞차를 기다린 것으로 보고 무시해요. 정차한 역을 새 기준점으로 삼아 오차가 쌓이지 않아요.
      */
+    /**
+     * 반경 안에 맞는 정류장이 없을 때: 위치가 정류장 j를 지나 j+1 쪽(또는 마지막 정류장 너머)에 있으면 j를 반환.
+     * 판단: 경로를 따라 가장 가까운 구간(j-1→j 또는 j→j+1)에 투영했을 때 j를 넘어섰는지.
+     */
+    private fun passedIndex(lat: Double, lon: Double, accuracy: Float, from: Int): Int {
+        if (accuracy > GOOD_FIX_ACCURACY_M * 2) return -1
+        var bestJ = -1
+        var bestOff = Double.MAX_VALUE
+        for (j in maxOf(from, 1)..lastIndex) {
+            val a = route.stops[j - 1].station; val b = route.stops[j].station
+            if (!b.isBus) continue   // 지하철역은 지하라 위치로 '지나침'을 보지 않음
+            val ab = SubwayData.distanceMeters(a.lat, a.lon, b.lat, b.lon).coerceAtLeast(1.0)
+            val ap = SubwayData.distanceMeters(a.lat, a.lon, lat, lon)
+            val bp = SubwayData.distanceMeters(b.lat, b.lon, lat, lon)
+            // b를 넘어섰나: a에서 b보다 멀고, b 쪽이 더 가까움
+            val beyond = ap > ab && bp < ap
+            if (!beyond) continue
+            // 다음 구간이 있으면 그 구간 위(=다음 정류장보다 가까움)일 때만, 마지막이면 1.5km 안
+            val off = if (j < lastIndex) {
+                val c = route.stops[j + 1].station
+                val bc = SubwayData.distanceMeters(b.lat, b.lon, c.lat, c.lon)
+                val cp = SubwayData.distanceMeters(c.lat, c.lon, lat, lon)
+                if (bp + cp > bc * 1.4 + 100) continue   // 다음 구간에서 벗어난 곳
+                bp + cp - bc
+            } else {
+                if (bp > 1500) continue
+                bp
+            }
+            if (off < bestOff) { bestOff = off; bestJ = j }
+        }
+        return bestJ
+    }
+
     fun onTrainStop(nowMs: Long): Boolean {
         if (awaitingFirstFix || anchorIndex >= lastIndex || !isSubwayRide(anchorIndex)) return false
         val stopAt = nowMs - STOP_CONFIRM_LAG_MS   // 멈춘 뒤 확인까지 걸린 시간만큼 앞당김
