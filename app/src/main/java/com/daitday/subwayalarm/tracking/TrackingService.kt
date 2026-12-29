@@ -386,17 +386,19 @@ class TrackingService : Service() {
 
         // 하차 알림: 다음에 내려야 할 지점(지하철→버스 환승역 또는 최종 목적지) 기준
         val legEnd = r.legEnds().firstOrNull { it >= idx } ?: r.stops.lastIndex
-        val rem = legEnd - idx
+        // 지하에서 시간으로만 추정 중이면 '빠를 수도 있는' 위치로 알림 (늦게 깨우면 못 내림)
+        val safeIdx = t.safeIndex(SystemClock.elapsedRealtime()).coerceAtMost(legEnd)
+        val rem = legEnd - maxOf(idx, safeIdx)
         val isFinal = legEnd == r.stops.lastIndex
         val target = r.stops[legEnd].station
         val unit = if (target.isBus) "정류장" else "역"
         val k = "leg$legEnd"
-        val est = if (t.estimated) " (예상)" else ""
+        val est = if (t.estimated || safeIdx > idx) " (예상)" else ""
         // GPS 확인 전에는 하차 알림을 하지 않음 (걷기·대기 중 오알림 방지)
         if (t.awaitingFirstFix) return
         when {
             // 시간 추정으로만 내릴 곳에 '도착'한 경우: 확정 알람 대신 확인 요청. GPS가 확인하면 그때 확정 알람.
-            rem == 0 && t.estimated -> {
+            rem == 0 && (t.estimated || safeIdx > idx) -> {
                 if (firedAlerts.add("$k-est")) {
                     firedAlerts += listOf("$k-1", "$k-2")
                     estAlertAt[k] = SystemClock.elapsedRealtime()
